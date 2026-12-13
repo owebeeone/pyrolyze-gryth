@@ -1,0 +1,15 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gryth-example-outline"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["gryth-py"]
+
+[project.entry-points."gryth.plugins"]
+outline = "outline:plugin"
+
+[tool.hatch.build.targets.wheel]
+packages = ["outline"]

@@ -1,0 +1,606 @@
+"""Application-owned GRIP graph and Magic Tabs desktop. Native modules load on mount."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from contextlib import ExitStack
+from dataclasses import dataclass, replace
+from pathlib import Path
+from uuid import uuid4
+
+from grip_core import GripRegistry, Grok
+from grip_core import create_atom_value_tap as atom
+from grip_pyrolyze import install_grip_session
+from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, TabBinding, Workbench
+
+from gryth import ID, Invocation, Keys, Plugin, ToolLink, frozen, payload
+
+from .appearance import Appearance
+from .binding import Binding, register
+from .storage import Persistence
+
+
+@dataclass(frozen=True)
+class Navigation:
+    brand: str = "Gryth"
+    content: Callable | None = None
+    navigation: Callable | None = None
+    allow_debug: bool = False
+
+
+@dataclass(eq=False)
+class Registration:
+    plugin: Plugin
+    resources: ExitStack
+    retiring: bool = False
+
+
+class Board(Workbench):
+    def __init__(self, desktop, regions, layout):
+        self.desktop = desktop
+        super().__init__(regions, desktop.bind, allow_detach=True, layout=layout)
+
+    def join(self):
+        """Collapse one sibling pair without retiring any bindings.
+
+        Workbench exposes split but no inverse. Keep its placement mutation,
+        commit and publication together under the same command guard.
+        """
+        return self._run(self._join)
+
+    def _join(self):
+        state = self.presentation
+        panes = {r.id: r for r in state.regions}
+        pairs = []
+
+        def visit(node):
+            if isinstance(node, str):
+                return
+            for child in node.children:
+                visit(child)
+            for left, right in zip(node.children, node.children[1:]):
+                if isinstance(left, str) and isinstance(right, str):
+                    pairs.append((left, right))
+
+        visit(state.docking_layout)
+        if not pairs:
+            return Rejected("no adjacent panes to join")
+
+        def rank(pair):
+            active = any(
+                t.id == state.active for name in pair for t in panes[name].tabs
+            )
+            latest = max(
+                (
+                    int(name.rsplit(".split-", 1)[1])
+                    for name in pair
+                    if name.rsplit(".split-", 1)[-1].isdigit() and ".split-" in name
+                ),
+                default=0,
+            )
+            return active, latest
+
+        keep, drop = max(pairs, key=rank)
+        if (
+            drop == "main"
+            or (drop == "side" and keep != "main")
+            or keep.startswith(drop + ".split-")
+        ):
+            keep, drop = drop, keep
+
+        def prune(node):
+            if isinstance(node, str):
+                return node
+            children = tuple(prune(c) for c in node.children if c != drop)
+            if len(children) == 1:
+                return children[0]
+            weights = (
+                tuple(w for c, w in zip(node.children, node.weights) if c != drop)
+                if node.weights
+                else None
+            )
+            return replace(node, children=children, weights=weights)
+
+        layout = prune(state.docking_layout)
+        for tab in panes[drop].tabs:
+            self._layouts.move(tab.id, keep, None)
+        if state.active is not None:
+            self._layouts.select(state.active)
+        self._layouts.split(layout)
+        self._layouts.commit_layout()
+        self._floating = tuple(
+            replace(f, home=keep) if f.home == drop else f for f in self._floating
+        )
+        self._publish()
+        return True
+
+    def close(self, tab_id):
+        tab = self.desktop.sessions.get(tab_id)
+        result = super().close(tab_id)
+        if isinstance(result, Applied) and tab:
+            tab.retire()
+        return result
+
+
+class Desktop(Persistence):
+    def __init__(
+        self,
+        grok=None,
+        *,
+        backend="qt6",
+        navigation=None,
+        roles=None,
+        store=None,
+        appearance=None,
+        read_only=False,
+        permissions=(),
+        image_hosts=(),
+        can_access=lambda doc: True,
+    ):
+        if backend not in ("qt6", "tk", "appkit"):
+            raise ValueError("unknown backend")
+        self.backend = backend
+        self.navigation = navigation or Navigation()
+        self.roles = {"browser": "main", "crew": "side", **(roles or {})}
+        self.owns_grok = grok is None
+        self.grok = grok or Grok(GripRegistry())
+        self.uid = uuid4().hex
+        self.keys = k = Keys(self.grok.get_registry())
+        self.context = (
+            self.grok.main_presentation_context.get_or_create_matching_context(
+                "desk:" + self.uid
+            )
+        )
+        self.home = self.context.get_grip_home_context()
+        self.main = self.context.get_grip_consumer_context()
+        self.stack = ExitStack()
+        self.sessions = {}
+        self.plugins = {}
+        self.tools = {}
+        self.commands = {}
+        self.errors = []
+        self.failed = set()
+        self.permissions = frozenset(permissions)
+        self.can_access = can_access
+        self.document_id = None
+        self.revision = self.serial = 0
+        self.closed = self.stopping = self.debug = self.collapsed = False
+        self.sidebar_width = 200
+        self.resetting = False
+        self.setup = lambda d: d.settings() if "gryth.settings" in d.tools else None
+        self.host = None
+        self.quit = lambda: None
+        self.store = Path(store) if store else None
+        self.external = appearance is not None
+        self.image_hosts = frozenset(image_hosts)
+        self.pending_floats = []
+        self.workbench = Board(
+            self, ("main", "side"), PaneGroup(("main", "side"), weights=(3, 2))
+        )
+
+        def root(grip, value):
+            return register(self.stack, self.home, atom(grip, initial=value))
+
+        self.board_key = k.key("WORKBENCH")
+        self.board_atom = root(self.board_key, self.workbench)
+        self.registry = root(k.REGISTRY, frozen({}))
+        self.mode = root(k.READ_ONLY, read_only)
+        self.workspace = root(k.WORKSPACE_NAME, self.navigation.brand)
+        self.windows = root(k.WINDOWS, ())
+        self.documents = root(k.DOCUMENTS, frozen({}))
+        self.current = root(k.DOCUMENT, None)
+        self.appearance = (
+            appearance if self.external else atom(k.APPEARANCE, initial=Appearance())
+        )
+        if self.external and k.APPEARANCE not in appearance.provides:
+            raise ValueError("appearance provider must use this Grok's appearance grip")
+        register(self.stack, self.home, self.appearance)
+        for grip, fn in (
+            (k.OPEN_TOOL, self.open),
+            (k.OPEN_WIRED, self.open_wired),
+            (k.DISPATCH, self.dispatch),
+            (k.REVEAL, self.reveal),
+            (k.EDIT_DOCUMENT, self.edit),
+            (k.RESET_LAYOUT, self.reset),
+            (k.SET_APPEARANCE, self.update_appearance),
+        ):
+            root(grip, fn)
+        for grip in (k.APPEARANCE, k.READ_ONLY):
+            self.stack.callback(
+                self.main.get_or_create_consumer(grip).subscribe_priority(
+                    lambda _: self.changed()
+                )
+            )
+
+    @property
+    def read_only(self):
+        return self.mode.get()
+
+    def changed(self):
+        self.serial += 1
+
+    def error(self, kind, identity):
+        self.errors.append((kind, identity))
+        del self.errors[:-30]
+        self.changed()
+
+    def safe(self, kind, identity, fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception:
+            self.error(kind, identity)
+            return False
+
+    def configure(self, store):
+        install_grip_session(
+            store,
+            self.grok,
+            main_presentation_context=self.main,
+            main_home_context=self.home,
+        )
+
+    def add(self, factory):
+        if self.stopping:
+            raise ValueError("desktop closing")
+        plugin = factory(self.keys)
+        if (
+            not isinstance(plugin, Plugin)
+            or plugin.api_version != 2
+            or plugin.key in self.plugins
+            or plugin.key is not self.keys.plugin(plugin.key.name)
+        ):
+            raise ValueError("invalid or duplicate plugin")
+        for collection, defs in (
+            ("tools", plugin.tools),
+            ("commands", plugin.commands),
+        ):
+            # A retiring owner still supplies dependencies to mounted bindings.
+            catalogue = {
+                name
+                for r in self.plugins.values()
+                for name in getattr(r.plugin, collection)
+            }
+            for name, item in defs.items():
+                if name in catalogue:
+                    owner = next(
+                        reg.plugin.key.name
+                        for reg in self.plugins.values()
+                        if name in reg.plugin.tools or name in reg.plugin.commands
+                    )
+                    raise ValueError(
+                        f"{name} collides between {owner} and {plugin.key.name}"
+                    )
+                if not ID.fullmatch(name) or not item.label.strip():
+                    raise ValueError("invalid contribution")
+        for tool in plugin.tools.values():
+            if not hasattr(tool.views.get(self.backend), "_pyrolyze_meta"):
+                raise ValueError("missing transformed view for " + self.backend)
+            if (
+                len({f.name for f in tool.link_fields}) != len(tool.link_fields)
+                or len({f.grip for f in tool.link_fields}) != len(tool.link_fields)
+                or any(not f.name or not callable(f.validate) for f in tool.link_fields)
+                or not callable(tool.tab_taps)
+            ):
+                raise ValueError("invalid field or seed factory")
+        for command in plugin.commands.values():
+            if (
+                not callable(command.run)
+                or not callable(command.enabled)
+                or (command.hotkey is not None and not isinstance(command.hotkey, str))
+            ):
+                raise ValueError("invalid command")
+        with ExitStack() as undo:
+            for tap in plugin.root_taps(self.keys):
+                register(undo, self.home, tap)
+            reg = Registration(plugin, undo.pop_all())
+        self.plugins[plugin.key] = reg
+        self.publish()
+        return reg
+
+    def publish(self):
+        entries = {k: r.plugin for k, r in self.plugins.items() if not r.retiring}
+        self.tools = frozen(
+            {n: t for p in entries.values() for n, t in p.tools.items()}
+        )
+        self.commands = frozen(
+            {n: c for p in entries.values() for n, c in p.commands.items()}
+        )
+        chords = set()
+        for name, command in self.commands.items():
+            if command.hotkey:
+                chord = command.hotkey.casefold()
+                if chord in chords:
+                    self.error("shortcut collision", name)
+                chords.add(chord)
+        self.registry.set(frozen(entries))
+        self.changed()
+
+    async def remove(self, reg):
+        if self.plugins.get(reg.plugin.key) is not reg or reg.retiring:
+            return False
+        reg.retiring = True
+        self.publish()
+        victims = [t for t in self.sessions.values() if t.tool_id in reg.plugin.tools]
+        for tab in victims:
+            if not tab.retired:
+                self.close(tab.id)
+        await self.drain(victims)
+        reg.resources.close()
+        del self.plugins[reg.plugin.key]
+        return True
+
+    async def drain(self, tabs):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 15
+        while pending := [t.tool_id for t in tabs if not t.released]:
+            if loop.time() > deadline:
+                raise TimeoutError("Waiting for presentations: " + ", ".join(pending))
+            await asyncio.sleep(0.005)
+        if self.failed:
+            raise RuntimeError("binding cleanup failed")
+
+    async def shutdown(self):
+        if self.closed:
+            return
+        self.stopping = True
+        victims = list(self.sessions.values())
+        for tab in victims:
+            tab.retire()
+        self.workbench.dispose()
+        await self.drain(victims)
+        for reg in reversed(list(self.plugins.values())):
+            reg.resources.close()
+        self.plugins.clear()
+        self.publish()
+        self.stack.close()
+        if self.owns_grok:
+            self.grok.close()
+        self.closed = True
+
+    def document(self, doc):
+        if doc is not None and (
+            not isinstance(doc, str) or not doc or not self.can_access(doc)
+        ):
+            raise ValueError("invalid document")
+        self.document_id = doc
+        self.current.set(doc)
+        self.changed()
+
+    def edit(self, doc, text):
+        if (
+            self.stopping
+            or self.read_only
+            or not doc
+            or not self.can_access(doc)
+            or not isinstance(text, str)
+        ):
+            return False
+        self.revision += 1
+        self.documents.set(frozen({**self.documents.get(), doc: text}))
+        self.changed()
+        return True
+
+    def update_appearance(self, **changes):
+        if self.stopping or self.read_only:
+            return False
+        value = self.appearance.get().change(**changes)
+        if value != self.appearance.get():
+            self.appearance.set(value)
+            self.changed()
+        return True
+
+    def invocation(self):
+        return Invocation(
+            self.document_id,
+            self.workbench.presentation.active,
+            self.read_only,
+            self.permissions,
+            self.open,
+        )
+
+    def enabled(self, name, state=None):
+        c = self.commands.get(name)
+        s = state or self.invocation()
+        return bool(
+            c
+            and not self.stopping
+            and not (c.writes and s.read_only)
+            and (not c.permission or c.permission in s.permissions)
+            and self.safe("eligibility", name, c.enabled, s)
+        )
+
+    def dispatch(self, name):
+        state = self.invocation()
+        if not self.enabled(name, state):
+            return False
+        result = self.safe("command", name, self.commands[name].run, state)
+        return result is not False and not isinstance(result, Rejected)
+
+    def bind(self, request):
+        from .components import ToolBody
+
+        entry = Binding(self, request)
+        try:
+            entry.prepare()
+        except Exception:
+            entry.close()
+            self.error("bind", entry.tool_id)
+            raise ValueError("tool could not start") from None
+        self.sessions[entry.id] = entry
+        self.changed()
+        return TabBinding(entry.title, ToolBody, entry, release=entry.close)
+
+    def checked(self, link, *, restore=False, wired=False):
+        tool_id = {"settings": "gryth.settings", "welcome": "gryth.welcome"}.get(
+            link.tool_id, link.tool_id
+        )
+        tool = self.tools.get(tool_id)
+        if link.version != 1 or not ID.fullmatch(tool_id) or (not tool and not restore):
+            raise ValueError("unknown tool or version")
+        params = payload(link.params)
+        if tool:
+            tool.validate(params, wired)
+        if "document" in params and not self.can_access(params["document"]):
+            raise ValueError("access denied")
+        return ToolLink(tool_id, params)
+
+    def open(self, link, *, region=None, _wired=False):
+        if self.stopping or self.resetting:
+            return Rejected("desktop closing")
+        try:
+            link = self.checked(link, wired=_wired)
+        except Exception:
+            return Rejected("invalid or unavailable tool link")
+        if region is None:
+            preferred = self.roles.get(self.tools[link.tool_id].role, "main")
+            region = (
+                preferred
+                if any(r.id == preferred for r in self.workbench.presentation.regions)
+                else "main"
+            )
+        return self.workbench.open((link, uuid4().hex), region=region)
+
+    def open_wired(self, source, link):
+        if not self.live(source):
+            return Rejected("missing source")
+        try:
+            checked = self.checked(link, wired=True)
+            tool = self.tools[checked.tool_id]
+            origin = self.sessions[source]
+            if not self.compatible(tool, origin):
+                return Rejected("incompatible source")
+        except Exception:
+            return Rejected("invalid wired link")
+        result = self.open(checked, _wired=True)
+        if isinstance(result, Applied) and not self.wire(result.tab_id, source):
+            self.close(result.tab_id)
+            return Rejected("invalid source")
+        return result
+
+    def live(self, id):
+        return (
+            not self.stopping and id in self.sessions and not self.sessions[id].retired
+        )
+
+    def retry(self, id):
+        old = self.sessions.get(id)
+        if not self.live(id) or old.tool or old.tool_id not in self.tools:
+            return Rejected("not retryable")
+        try:
+            link = self.checked(ToolLink(old.tool_id, old.params))
+        except Exception:
+            return Rejected("invalid link")
+        region = next(
+            (
+                r.id
+                for r in self.workbench.presentation.regions
+                if any(t.id == id for t in r.tabs)
+            ),
+            "main",
+        )
+        result = self.workbench.open((link, old.key), region=region)
+        if isinstance(result, Applied):
+            self.close(id)
+        return result
+
+    def invalidate(self, entry):
+        entry.route += 1
+        for child in self.sessions.values():
+            if child.source == entry.id and not child.retired:
+                self.invalidate(child)
+        self.changed()
+
+    def compatible(self, tool, origin):
+        if not tool or not origin.tool:
+            return False
+        fields = [f for f in tool.link_fields if f.inherited]
+        if not fields or any(f.grip not in origin.tool.exports for f in fields):
+            return False
+        for f in fields:
+            value = origin.read(f.grip)
+            if value is None:
+                if f.required:
+                    return False
+            elif not self.safe("wire", origin.tool_id, f.validate, value):
+                return False
+        return True
+
+    def wire(self, sink, source):
+        if not self.live(sink) or not self.live(source):
+            return False
+        target, origin = self.sessions[sink], self.sessions[source]
+        if not self.compatible(target.tool, origin):
+            return False
+        current = origin
+        while current:
+            if current is target:
+                return False
+            current = self.sessions.get(current.source)
+        if target.source == origin.id:
+            return True
+        target.connect(origin)
+        return True
+
+    def pin(self, id):
+        if not self.live(id):
+            return False
+        entry = self.sessions[id]
+        if not entry.source:
+            return False
+        values = {
+            f.name: entry.read(f.grip) for f in entry.tool.link_fields if f.inherited
+        }
+        return self.retarget(id, values, unlink=True)
+
+    def retarget(self, id, changes, *, unlink=False):
+        if not self.live(id) or self.read_only:
+            return False
+        entry = self.sessions[id]
+        try:
+            link = self.checked(ToolLink(entry.tool_id, {**entry.params, **changes}))
+        except Exception:
+            return False
+        if (
+            entry.source
+            and not unlink
+            and any(f.inherited and f.name in changes for f in entry.tool.link_fields)
+        ):
+            return False
+        if not unlink and entry.params == link.params:
+            return True
+        self.invalidate(entry)
+        entry.params = frozen(link.params)
+        entry.atoms[self.keys.PARAMS].set(entry.params)
+        if unlink:
+            entry.connect(None)
+        else:
+            entry.install_fields()
+        return True
+
+    def reveal(self, id):
+        for host in self.workbench.presentation.floating:
+            if host.tab.id == id:
+                return self.workbench.request_window_close(host)
+        return self.workbench.select(id)
+
+    def close(self, id):
+        return self.workbench.close(id)
+
+    def settings(self):
+        return self.open(ToolLink("settings"))
+
+    def stop(self):
+        self.quit()
+
+    def mount(self):
+        from importlib import import_module
+
+        from .components import app
+        from .shell import Shell
+
+        module = import_module("." + self.backend, __package__)
+        self.host = Shell(self, module)
+        return module.mount_root(
+            app, self, module.surface, configure_store=self.configure
+        )
