@@ -135,6 +135,22 @@ class Binding:
 
             self.body = missing
 
+        titles = self.context.get_grip_consumer_context().get_or_create_consumer(k.TITLE)
+        self.stack.callback(titles.subscribe_priority(self._title_changed))
+        self.title = titles.get() or self.title
+
+    def _title_changed(self, value):
+        def publish():
+            desk = self.desk
+            if not desk.live(self.id) or desk.sessions.get(self.id) is not self:
+                return
+            title = value or (self.tool.label if self.tool else "Missing tool")
+            if isinstance(title, str) and title != self.title:
+                self.title = title
+                desk.workbench.rename(self.id, title)
+
+        self.desk.delivery.post(publish)
+
     def guard(self, fn):
         def guarded(*args, **kwargs):
             if not self.retired and not self.desk.read_only and not self.desk.stopping:

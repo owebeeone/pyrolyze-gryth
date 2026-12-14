@@ -595,12 +595,13 @@ class Shell:
                 caption.float_header = caption.create_header()
                 self.docking.bind_floating(caption.float_header, caption.floating)
             appearance = self.appearance
-            key = (appearance, caption.width())
+            title = self.desk.workbench.presentation.current_tab(caption.floating).title
+            key = (appearance, caption.width(), title)
             if key != caption.last:
                 caption.last = key
                 caption.t = appearance.palette
                 caption.header_height = round(32 * appearance.zoom)
-                caption.header_text = f"⠿   {caption.floating.tab.title}   ·   Drag to dock"
+                caption.header_text = f"⠿   {title}   ·   Drag to dock"
                 caption.arrange()
 
     def bind_tabs(self, docking):

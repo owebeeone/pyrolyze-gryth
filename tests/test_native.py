@@ -624,11 +624,35 @@ def exercise(d):
         point = (window.winfo_rootx() + 340, window.winfo_rooty() + 40)
     else:
         point = window.frame().origin
+    def labels():
+        if d.backend == "qt6":
+            from PySide6.QtWidgets import QTabWidget
+            return [pane.tabText(i) for pane in window.findChildren(QTabWidget)
+                    for i in range(pane.count())]
+        if d.backend == "tk":
+            from tkinter.ttk import Notebook
+            return [pane.tab(i, "text") for pane in descendants(window, lambda w: w.winfo_children())
+                    if isinstance(pane, Notebook) for i in pane.tabs()]
+        import AppKit as A
+        return [pane.labelForSegment_(i) for pane in descendants(window.contentView(), lambda w: w.subviews())
+                if isinstance(pane, A.NSSegmentedControl) for i in range(pane.segmentCount())]
+
+    binding.atoms[d.keys.TITLE].set("Docked title")
+    yield
+    assert next(t for t in d.workbench.presentation.tabs if t.id == custom).title == "Docked title"
+    assert any("Docked title" in str(label) for label in labels()), labels()
     host.tear_out(custom, point)
     yield
     assert not any(v.mount.tab is binding for v in host.views.values())
     caption, = host.captions.values()
     assert caption.floating.tab.id == custom and caption.window() != window
+    original = caption.window()
+    binding.atoms[d.keys.TITLE].set("Floating title")
+    yield
+    assert caption.window() == original and list(host.captions.values()) == [caption]
+    actual = original.windowTitle() if d.backend == "qt6" else original.title()
+    assert actual == "Floating title", actual
+    assert "Floating title" in caption.header_text
     assert host.pending_drop is None
     if d.backend == "qt6":
         assert plain_tool.control.window() == caption.window()
@@ -649,6 +673,7 @@ def exercise(d):
     yield
     assert not host.captions and not d.workbench.presentation.floating
     assert d.sessions[custom] is binding and not binding.released
+    assert any("Floating title" in str(label) for label in labels()), labels()
     d.close(custom)
     yield
     yield from close_gestures(d, window)
