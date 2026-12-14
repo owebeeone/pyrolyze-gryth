@@ -485,6 +485,13 @@ def exercise(d):
             assert ink == color(palette.on_accent)
         if d.backend != "tk":
             return
+        for key in ("split", "dark"):
+            v = view(key)
+            name = v.scroll.cget("style")
+            assert v.style.lookup(name, "troughcolor") == palette.canvas
+            assert v.style.lookup(name, "background") == palette.tab_colors()["grip"]
+            assert v.style.lookup(name, "background", ("active",)) == palette.text
+            assert v.style.lookup(name, "background", ("pressed", "active")) == palette.accent
         for key, background in (
             ("menu", palette.accent),
             ("split", palette.panel),
@@ -501,7 +508,10 @@ def exercise(d):
     for v in host.views.values():
         print(v.kind, v.width(), list(v.controls), flush=True)
     window = view("menu").window()
-    check_caption(window)
+    if d.backend == "tk" and sys.platform == "win32":
+        # Keep scrollbar, resize and docking targets exposed to winfo_containing.
+        window.attributes("-topmost", True)
+    check_appearance()
     if d.backend == "qt6":
         assert window.windowTitle() == "Gryth · Qt 6"
         # The uncrowded Welcome tab must fit its title between grip and close.
@@ -622,6 +632,19 @@ def exercise(d):
     change(zoom=1.5, font_scale=15, theme="dark")
     yield
     check_appearance()
+    if d.backend == "tk":
+        surface = view("zoom+")
+        bar = surface.scroll
+        assert bar.winfo_ismapped()
+        surface.body.yview_moveto(0)
+        yield
+        x, y = bar.winfo_width() // 2, bar.winfo_height() - 5
+        assert bar.identify(x, y).endswith("downarrow")
+        bar.event_generate("<ButtonPress-1>", x=x, y=y)
+        bar.event_generate("<ButtonRelease-1>", x=x, y=y)
+        yield
+        assert surface.body.yview()[0] > 0
+        surface.body.yview_moveto(0)
     assert not view("zoom+").items["zoom+"].enabled
     assert not view("font_scale+").items["font_scale+"].enabled
     d.mode.set(True)
