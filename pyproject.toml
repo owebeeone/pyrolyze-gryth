@@ -8,12 +8,12 @@ description = "GRIP plugin contracts and a portable PyRolyze desktop host"
 readme = "README.md"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["grip-core-py", "grip-pyrolyze", "pyrolyze", "Pillow>=11"]
+dependencies = ["grip-core-py>=0.1.1,<0.2", "grip-pyrolyze>=0.1.2,<0.2", "pyrolyze>=0.1.5,<0.2", "Pillow>=11"]
 
 [project.optional-dependencies]
-qt6 = ["pyrolyze-qt6[desktop]"]
-tk = ["pyrolyze-tk[desktop]"]
-appkit = ["pyrolyze-appkit[desktop]; sys_platform == 'darwin'"]
+qt6 = ["pyrolyze-qt6[desktop]>=0.1.4,<0.2"]
+tk = ["pyrolyze-tk[desktop]>=0.1.3,<0.2"]
+appkit = ["pyrolyze-appkit[desktop]>=0.1.1,<0.2; sys_platform == 'darwin'"]
 test = ["pytest"]
 
 [tool.hatch.build.targets.wheel]
