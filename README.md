@@ -22,6 +22,8 @@ Press **Control-Tab** for the next tab or **Control-Shift-Tab** for the previous
 5. Open **Settings**. Change a preset, UI scale, font scale or the wallpaper toggle. Under **Animations**, **System** (default) shows **Off** when the OS requests reduced motion and **Medium** otherwise. Choose **Fast**, **Medium** or **Slow** to allow motion for this desk even over Remote Desktop. **Off** stops animations. Return to **System** to follow the OS again. Collapse and expand the debug sidebar or reorder two tabs to compare speeds. Dragging the sidebar divider always resizes the workspace directly. Each Settings action opens a new tab. All copies edit the same GRIP value. Use the Windows list to reveal an existing tab.
 
    Saved desks remember the choice. Older records used Medium as an implicit default, so those reopen on System. Previously saved Fast, Slow and Off choices are preserved.
+
+   Change **Theme** with a tab floating to compare the main and floating title bars. On Windows 11, Qt and Tk request the palette’s canvas and text colours for both native captions. Windows high contrast takes priority. Older systems can retain native colours. AppKit uses the canvas behind native controls and selects Aqua or Dark Aqua.
 6. Choose **Clear active document** in the application menu. New Outline is unavailable until you open Field notes again. Help stays available.
 
 ### Reloading the example

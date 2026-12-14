@@ -20,12 +20,9 @@ def test_native(backend):
     env = dict(
         os.environ, QT_QPA_PLATFORM="offscreen", PYROLYZE_RUNTIME_MODE="transactional"
     )
-    if (
-        backend == "qt6"
-        and sys.platform == "darwin"
-        and os.getenv("QT_QPA_PLATFORM") == "cocoa"
-    ):
-        env["QT_QPA_PLATFORM"] = "cocoa"
+    native_platform = {"darwin": "cocoa", "win32": "windows"}.get(sys.platform)
+    if backend == "qt6" and native_platform and os.getenv("QT_QPA_PLATFORM") == native_platform:
+        env["QT_QPA_PLATFORM"] = native_platform
     env["PYTHONPATH"] = os.pathsep.join(sys.path)
     result = subprocess.run(
         [sys.executable, str(Path(__file__).resolve()), backend],
@@ -427,11 +424,44 @@ def exercise(d):
             assert colors["idle"] == palette.window
             if d.backend == "tk":
                 style = view("menu").style
-                tab_style = str(strip.cget("style")) + ".Tab"
+                notebook_style = str(strip.cget("style"))
+                assert style.lookup(notebook_style, "background") == palette.canvas
+                tab_style = notebook_style + ".Tab"
                 assert style.lookup(tab_style, "foreground", ("selected",)) == palette.on_accent
                 assert style.lookup(tab_style, "foreground", ()) == palette.text
 
+    def check_caption(w):
+        palette = d.appearance.get().palette
+        dark = palette.scheme == "dark"
+        if d.backend == "appkit":
+            import AppKit as A
+            from pyrolyze_appkit.extensions.desktop import color
+
+            names = [A.NSAppearanceNameAqua, A.NSAppearanceNameDarkAqua]
+            assert w.effectiveAppearance().bestMatchFromAppearancesWithNames_(names) == names[dark]
+            assert w.titlebarAppearsTransparent()
+            assert w.backgroundColor() == color(palette.canvas)
+        elif sys.platform == "win32" and sys.getwindowsversion().build >= 22000:
+            import ctypes as c
+
+            if d.backend == "qt6":
+                from PySide6.QtWidgets import QApplication
+
+                if QApplication.platformName() != "windows":
+                    return
+                hwnd = int(w.winId())
+            else:
+                ancestor = c.windll.user32.GetAncestor
+                ancestor.restype = c.c_void_p
+                hwnd = ancestor(c.c_void_p(w.winfo_id()), 2)
+            value = c.c_int()
+            assert c.windll.dwmapi.DwmGetWindowAttribute(
+                c.c_void_p(hwnd), 20, c.byref(value), c.sizeof(value)
+            ) == 0
+            assert bool(value.value) == dark
+
     def check_appearance():
+        check_caption(view("menu").window())
         check_tab_colors()
         menu = view("menu").controls["menu"]
         palette = d.appearance.get().palette
@@ -471,6 +501,7 @@ def exercise(d):
     for v in host.views.values():
         print(v.kind, v.width(), list(v.controls), flush=True)
     window = view("menu").window()
+    check_caption(window)
     if d.backend == "qt6":
         assert window.windowTitle() == "Gryth · Qt 6"
         # The uncrowded Welcome tab must fit its title between grip and close.
@@ -521,6 +552,12 @@ def exercise(d):
     assert view("welcome").is_child()
     check_panel(view("welcome"))
     child = view("welcome")
+    check_caption(child.window())
+    for theme in ("dark", "light"):
+        click(theme)
+        yield
+        check_caption(window)
+        check_caption(child.window())
     if sys.platform == "darwin":
         if d.backend == "appkit":
             import AppKit as A
@@ -810,6 +847,7 @@ def launch(backend, path):
 
                 traceback.print_exc()
                 done = True
+                d.stop()
 
     d.host.tick = tick
     try:
