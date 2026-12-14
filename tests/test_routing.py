@@ -70,6 +70,9 @@ def test_collapse_reversal_and_manual_resize(desk, monkeypatch):
         desk.update_appearance(animations="fast")
         provider.reduced_motion = lambda: True
         shell.collapse()
+        assert shell.rail_width() == 82
+        desk.update_appearance(animations="system")
+        shell.tick()
         assert shell.rail_width() == 270
     finally:
         shell.close()

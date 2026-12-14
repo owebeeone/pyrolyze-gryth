@@ -18,7 +18,8 @@ from .shell import Mount
 def app(desktop, surface: ComponentRef[[Workbench, Arrangement]]):
     board = use_grip(desktop.board_key)
     appearance = use_grip(desktop.keys.APPEARANCE)
-    with app_context_override[MOTION_POLICY](appearance.motion):
+    reduced = use_grip(desktop.reduced_key)
+    with app_context_override[MOTION_POLICY](appearance.resolved_motion(reduced)):
         with WindowRoot():
             WorkbenchView(board, surface)
 

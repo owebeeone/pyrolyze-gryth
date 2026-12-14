@@ -247,6 +247,8 @@ class Desktop(Persistence):
 
         self.board_key = k.key("WORKBENCH")
         self.board_atom = root(self.board_key, self.workbench)
+        self.reduced_key = k.key("SYSTEM_REDUCED_MOTION")
+        self.reduced = root(self.reduced_key, False)
         self.registry = root(k.REGISTRY, frozen({}))
         self.mode = root(k.READ_ONLY, read_only)
         self.workspace = root(k.WORKSPACE_NAME, self.navigation.brand)

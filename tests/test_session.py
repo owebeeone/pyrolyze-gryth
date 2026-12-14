@@ -35,8 +35,32 @@ def test_reopen_reset_and_drafts(tmp_path):
         assert d.reset()
         assert not path.exists() and len(d.workbench.snapshot.regions) == 2
         assert len(d.sessions) == 3 and d.appearance.get() == Appearance()
-        assert d.appearance.get().animations == "medium"
+        assert d.appearance.get().animations == "system"
         assert d.documents.get()["Field notes"] == "draft"
+    finally:
+        asyncio.run(d.shutdown())
+
+
+@pytest.mark.parametrize("choice", ["system", "medium", "fast", "slow", "off"])
+def test_legacy_animation_defaults_and_explicit_roundtrip(choice):
+    d = example("qt6")
+    try:
+        d.update_appearance(animations=choice)
+        snapshot = d.snapshot()
+        assert snapshot["version"] == 2
+        legacy = {**snapshot, "version": 1, "appearance": {"animations": "medium"}}
+        for data, expected in (
+            (snapshot, choice),
+            (legacy, "system"),
+            ({**legacy, "appearance": {}}, "system"),
+            ({**legacy, "appearance": {"animations": "off"}}, "off"),
+        ):
+            target = Desktop()
+            try:
+                target.restore(data)
+                assert target.appearance.get().animations == expected
+            finally:
+                asyncio.run(target.shutdown())
     finally:
         asyncio.run(d.shutdown())
 

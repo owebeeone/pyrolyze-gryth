@@ -64,10 +64,17 @@ THEMES = {
 
 
 ANIMATIONS = {
+    "system": MotionPolicy(layout=LayoutMotion(duration_ms=280), button=ButtonMotion(140), background=BackgroundMotion(280)),
     "off": MotionPolicy(mode=Mode.INSTANT),
-    "fast": MotionPolicy(layout=LayoutMotion(duration_ms=120), button=ButtonMotion(70), background=BackgroundMotion(120)),
-    "medium": MotionPolicy(layout=LayoutMotion(duration_ms=280), button=ButtonMotion(140), background=BackgroundMotion(280)),
-    "slow": MotionPolicy(layout=LayoutMotion(duration_ms=850), button=ButtonMotion(400), background=BackgroundMotion(850)),
+    **{
+        speed: MotionPolicy(
+            layout=LayoutMotion(duration_ms=duration),
+            button=ButtonMotion(feedback),
+            background=BackgroundMotion(duration),
+            follow_system=False,
+        )
+        for speed, duration, feedback in (("fast", 120, 70), ("medium", 280, 140), ("slow", 850, 400))
+    },
 }
 
 
@@ -78,7 +85,15 @@ class Appearance:
     font_scale: float = 10.0
     themed: bool = True
     wallpaper: str = ""
-    animations: str = "medium"
+    animations: str = "system"
+
+    def effective_speed(self, reduced: bool) -> str:
+        if self.animations == "system":
+            return "off" if reduced else "medium"
+        return self.animations
+
+    def resolved_motion(self, reduced: bool) -> MotionPolicy:
+        return ANIMATIONS["off"] if self.effective_speed(reduced) == "off" else self.motion
 
     @property
     def motion(self) -> MotionPolicy:

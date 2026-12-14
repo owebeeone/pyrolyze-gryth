@@ -59,7 +59,15 @@ def settings_form(tab):
                 ),
             ]
         )
-    result.append(Item("animations", "heading", "Animations"))
+    reduced = d.reduced.get()
+    speed_label = a.effective_speed(reduced).title()
+    result.append(Item("animations", "heading", f"Animations · {speed_label}"))
+    if reduced:
+        status = ("System requests reduced motion." if speed_label == "Off"
+                  else "Speed overrides reduced motion for this desk.")
+    else:
+        status = "System uses Medium. Choose a speed to override."
+    result.append(Item("animations-status", "hint", status))
     for speed in ANIMATIONS:
         result.append(
             Item(
@@ -69,7 +77,7 @@ def settings_form(tab):
                 partial(change, animations=speed) if change else None,
                 speed == a.animations,
                 allowed,
-                row="animations",
+                row="animations" if speed in ("system", "off") else "speeds",
             )
         )
     result.append(Item("theme", "heading", "Theme"))
@@ -294,10 +302,13 @@ class Shell:
         transition = self._rail_transition
         return transition.width if transition else self._rail_target()
 
-    def _rail_recipe(self):
-        policy = self.appearance.motion
+    def system_reduced(self):
         reduced = getattr(self.module, "reduced_motion", None)
-        if not policy.mode.spatial or (reduced and reduced()):
+        return bool(reduced and reduced())
+
+    def _rail_recipe(self):
+        policy = self.appearance.resolved_motion(self.system_reduced())
+        if not policy.mode.spatial:
             return None
         return policy.resolve(LayoutMotion)
 
@@ -610,6 +621,10 @@ class Shell:
         if not self.alive:
             return
         d = self.desk
+        reduced = self.system_reduced()
+        if reduced != d.reduced.get():
+            d.reduced.set(reduced)
+            d.changed()
         if self.restore_window is not None:
             bar = next((v for v in self.views.values() if v.kind == "bar"), None)
             if bar and bar.window() is not None:

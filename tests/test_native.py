@@ -485,25 +485,23 @@ def exercise(d):
     else:
         assert window.title() == "Gryth · AppKit"
     assert view("nord").width() > 150 and view("welcome").width() > 150
-    for speed in ("slow", "off", "fast", "medium"):
+    for speed in ("slow", "system", "off", "fast", "medium"):
         click("animations-" + speed)
         yield
         appearance = d.appearance.get()
         assert appearance.animations == speed
         assert view("animations-" + speed).items["animations-" + speed].value
         if d.backend == "qt6":
-            from pyrolyze_qt6.motion import reduced_motion
             actual = host.docking._panes["main"].tabBar().recipe
-            reduced = reduced_motion()
         elif d.backend == "tk":
             actual = host.docking._panes["main"].strip.owner.recipe
-            reduced = False
         else:
             from pyrolyze_appkit.motion import presentations
             owner = presentations[id(host.docking._strips["main"][0])]
             actual = owner.layout
-            reduced = not owner.mode.spatial
-        assert actual == (None if reduced or speed == "off" else appearance.motion.layout)
+        expected = ("off" if host.module.reduced_motion() else "medium") if speed == "system" else speed
+        assert view("animations").items["animations"].label == "Animations · " + expected.title()
+        assert actual == (None if expected == "off" else appearance.motion.layout)
     yield from close_gestures(d, window)
     yield from resize_sidebar(d, view("split"))
     check_panel(view("nord"))
@@ -621,8 +619,7 @@ def exercise(d):
     click("collapse")
     yield
     assert d.collapsed
-    if not host.module.reduced_motion():
-        assert 82 < rail_width() < d.sidebar_width
+    assert 82 < rail_width() < d.sidebar_width
     d.update_appearance(animations="off")
     yield
     assert rail_width() == 82
@@ -643,7 +640,12 @@ def exercise(d):
     assert d.workbench.presentation.floating[0].tab.id == secondary
     copies = [v for v in host.views.values() if "solar" in v.items]
     assert len(copies) >= 2
-    next(v for v in copies if v.mount.tab.id == secondary).invoke("solar")
+    floating = next(v for v in copies if v.mount.tab.id == secondary)
+    floating.invoke("animations-fast")
+    yield
+    assert all(v.items["animations-fast"].value for v in copies)
+    assert host._rail_recipe().duration_ms == 120
+    floating.invoke("solar")
     yield
     assert all(v.items["solar"].value for v in copies)
     d.reveal(secondary)
@@ -802,6 +804,7 @@ def launch(backend, path):
             except StopIteration:
                 done = True
                 print("completed", flush=True)
+                d.stop()
             except Exception:
                 import traceback
 
@@ -810,7 +813,7 @@ def launch(backend, path):
 
     d.host.tick = tick
     try:
-        d.host.module.run(root, d.host, 16)
+        d.host.module.run(root, d.host, 28)
     finally:
         d.host.close()
         root.close()

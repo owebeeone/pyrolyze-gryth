@@ -58,7 +58,7 @@ class Persistence:
         tabs.extend(record(f.tab.id, f.home, True) for f in a.floating)
         active = self.sessions.get(a.active)
         result = dict(
-            version=1,
+            version=2,
             tabs=tabs,
             layout=encode(a.docking_layout),
             width=self.sidebar_width,
@@ -71,7 +71,7 @@ class Persistence:
         return result
 
     def restore(self, data):
-        if self.sessions or data["version"] != 1 or len(data["tabs"]) > 256:
+        if self.sessions or data["version"] not in (1, 2) or len(data["tabs"]) > 256:
             raise ValueError("requires empty desk and supported snapshot")
         regions = []
         layout = decode(data["layout"], regions)
@@ -115,6 +115,9 @@ class Persistence:
         appearance = self.appearance.get()
         if not self.external:
             saved = dict(data.get("appearance", {}))
+            # Version 1 wrote Medium even when the user never chose a speed.
+            if data["version"] == 1 and saved.get("animations") == "medium":
+                saved["animations"] = "system"
             from .appearance import THEMES
 
             if saved.get("theme") not in THEMES:
