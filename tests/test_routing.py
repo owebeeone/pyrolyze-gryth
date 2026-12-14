@@ -42,6 +42,39 @@ def test_links_route_and_release(desk):
     assert b.read(k.DOCUMENTS)["Field notes"] == "shared"
 
 
+def test_collapse_reversal_and_manual_resize(desk, monkeypatch):
+    now = 0.0
+    monkeypatch.setattr("gryth_pyrolyze.shell.monotonic", lambda: now)
+    provider = SimpleNamespace(reduced_motion=lambda: False)
+    shell = Shell(desk, provider)
+    try:
+        desk.update_appearance(animations="slow")
+        shell.collapse()
+        now = 0.25
+        shell.tick()
+        middle = shell.rail_width()
+        assert 82 < middle == shell.menu_width() == shell.sidebar_width < desk.sidebar_width
+        shell.collapse()
+        assert shell.rail_width() == middle
+        now += 0.1
+        shell.tick()
+        assert middle < shell.rail_width() < desk.sidebar_width
+        shell.resize(270)
+        assert shell.rail_width() == 270
+        now += 1
+        shell.tick()
+        assert shell.menu_width() == 270
+        desk.update_appearance(animations="off")
+        shell.collapse()
+        assert shell.rail_width() == 82
+        desk.update_appearance(animations="fast")
+        provider.reduced_motion = lambda: True
+        shell.collapse()
+        assert shell.rail_width() == 270
+    finally:
+        shell.close()
+
+
 def test_menu_and_policy(desk):
     d = desk
     s = Shell(d, SimpleNamespace())
@@ -80,3 +113,31 @@ def test_superseded_image_and_fallback(desk):
         assert s.wallpaper() is not None and not s.image_status
     finally:
         s.close()
+
+
+def test_wallpaper_split_reveals_one_continuous_image():
+    from PIL import Image
+
+    from gryth_pyrolyze.appearance import Wallpaper
+
+    picture = Image.new("RGB", (8, 1))
+    for x in range(8):
+        picture.putpixel((x, 0), (x, 0, 0))
+    desk = Wallpaper()
+    regions = [SimpleNamespace(id=name, tabs=()) for name in ("left", "right")]
+    slices = {}
+    divider = 3
+    for region in regions:
+        name = region.id
+        layer = SimpleNamespace(
+            bounds=lambda key=name: (
+                picture.size,
+                (0, 0, divider, 1) if key == "left" else (divider, 0, 8, 1),
+            ),
+            draw=lambda part, key=name: slices.update({key: part.tobytes()}),
+        )
+        desk.attach(name, layer, name)
+    for divider in (3, 6):
+        desk.refresh(picture, regions)
+        assert len(slices["left"]) == divider * 3
+        assert slices["left"] + slices["right"] == picture.tobytes()

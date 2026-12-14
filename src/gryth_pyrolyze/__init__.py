@@ -12,6 +12,7 @@ from uuid import uuid4
 from grip_core import GripRegistry, Grok
 from grip_core import create_atom_value_tap as atom
 from grip_pyrolyze import install_grip_session
+from pyrolyze.desktop import DEFAULT_DESKTOP_BACKEND, load_desktop_backend
 from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, TabBinding, Workbench
 
 from gryth import ID, Invocation, Keys, Plugin, ToolLink, frozen, payload
@@ -36,10 +37,83 @@ class Registration:
     retiring: bool = False
 
 
+def _reduce_layout(node, remove, promote):
+    """Keep sibling weights when a nested split returns to one pane."""
+    if isinstance(node, str):
+        return None if node in remove else promote.get(node, node)
+    children = []
+    weights = []
+    for i, child in enumerate(node.children):
+        kept = _reduce_layout(child, remove, promote)
+        if kept is not None:
+            children.append(kept)
+            if node.weights:
+                weights.append(node.weights[i])
+    if not children:
+        return None
+    if len(children) == 1:
+        return children[0]
+    return replace(node, children=tuple(children), weights=tuple(weights) or None)
+
+
 class Board(Workbench):
     def __init__(self, desktop, regions, layout):
         self.desktop = desktop
-        super().__init__(regions, desktop.bind, allow_detach=True, layout=layout)
+        super().__init__(
+            regions, desktop.bind, allow_detach=True, layout=layout,
+            show_tab_chooser=desktop.show_tab_chooser, closable_tabs=True,
+        )
+
+    @property
+    def host(self):
+        return self.desktop.host
+
+    def _publish(self, *, terminal=False):
+        # Moves, closes and tear-outs all publish here. Do the reduction before
+        # any native backend sees a transient empty pane. Restore opens tabs
+        # individually, so wait until the complete snapshot has been replayed.
+        if not terminal and any(".split-" in r.id for r in self.snapshot.regions):
+            current = self._layouts.arrange(self._tabs, self._floating, self._active, 0)
+            occupied = {r.id for r in self.snapshot.regions if r.tabs}
+            if any(not r.tabs and r.id in occupied for r in current.regions):
+                self._collapse_empty(current)
+        super()._publish(terminal=terminal)
+
+    def finish_restore(self):
+        if self._collapse_empty(self.snapshot):
+            super()._publish()
+
+    def _collapse_empty(self, state):
+        # Magic Tabs names descendants <original>.split-N, including nested
+        # splits. Preserve each original area, even when the whole area is empty.
+        panes = {r.id: r for r in state.regions}
+        remove = {name for name, pane in panes.items() if not pane.tabs and ".split-" in name}
+        promote = {}
+        for name, pane in panes.items():
+            if ".split-" not in name or not pane.tabs:
+                continue
+            base = name.partition(".split-")[0]
+            if base in panes and not panes[base].tabs and base not in remove:
+                remove.add(base)
+                promote[name] = base
+        if not remove:
+            return False
+
+        layout = _reduce_layout(state.docking_layout, remove, promote)
+        for source, target in promote.items():
+            for tab in panes[source].tabs:
+                self._layouts.move(tab.id, target, None)
+            if panes[source].selected is not None:
+                self._layouts.select(panes[source].selected)
+        self._layouts.split(layout)
+        self._layouts.commit_layout()
+        self._floating = tuple(
+            replace(f, home=f.home.partition(".split-")[0])
+            if ".split-" in f.home and (f.home in remove or f.home in promote)
+            else f
+            for f in self._floating
+        )
+        return True
 
     def join(self):
         """Collapse one sibling pair without retiring any bindings.
@@ -89,20 +163,7 @@ class Board(Workbench):
         ):
             keep, drop = drop, keep
 
-        def prune(node):
-            if isinstance(node, str):
-                return node
-            children = tuple(prune(c) for c in node.children if c != drop)
-            if len(children) == 1:
-                return children[0]
-            weights = (
-                tuple(w for c, w in zip(node.children, node.weights) if c != drop)
-                if node.weights
-                else None
-            )
-            return replace(node, children=children, weights=weights)
-
-        layout = prune(state.docking_layout)
+        layout = _reduce_layout(state.docking_layout, {drop}, {})
         for tab in panes[drop].tabs:
             self._layouts.move(tab.id, keep, None)
         if state.active is not None:
@@ -128,7 +189,8 @@ class Desktop(Persistence):
         self,
         grok=None,
         *,
-        backend="qt6",
+        backend=DEFAULT_DESKTOP_BACKEND,
+        show_tab_chooser=False,
         navigation=None,
         roles=None,
         store=None,
@@ -138,9 +200,10 @@ class Desktop(Persistence):
         image_hosts=(),
         can_access=lambda doc: True,
     ):
-        if backend not in ("qt6", "tk", "appkit"):
+        if not isinstance(backend, str) or not backend.isidentifier():
             raise ValueError("unknown backend")
         self.backend = backend
+        self.show_tab_chooser = show_tab_chooser
         self.navigation = navigation or Navigation()
         self.roles = {"browser": "main", "crew": "side", **(roles or {})}
         self.owns_grok = grok is None
@@ -274,7 +337,7 @@ class Desktop(Persistence):
                 if not ID.fullmatch(name) or not item.label.strip():
                     raise ValueError("invalid contribution")
         for tool in plugin.tools.values():
-            if not hasattr(tool.views.get(self.backend), "_pyrolyze_meta"):
+            if not hasattr(tool.view_for(self.backend), "_pyrolyze_meta"):
                 raise ValueError("missing transformed view for " + self.backend)
             if (
                 len({f.name for f in tool.link_fields}) != len(tool.link_fields)
@@ -581,7 +644,7 @@ class Desktop(Persistence):
     def reveal(self, id):
         for host in self.workbench.presentation.floating:
             if host.tab.id == id:
-                return self.workbench.request_window_close(host)
+                return self.workbench.dock(host)
         return self.workbench.select(id)
 
     def close(self, id):
@@ -594,12 +657,10 @@ class Desktop(Persistence):
         self.quit()
 
     def mount(self):
-        from importlib import import_module
-
         from .components import app
         from .shell import Shell
 
-        module = import_module("." + self.backend, __package__)
+        module = load_desktop_backend(self.backend)
         self.host = Shell(self, module)
         return module.mount_root(
             app, self, module.surface, configure_store=self.configure

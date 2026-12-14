@@ -137,6 +137,7 @@ class Persistence:
             for key in [*data["selected"], data["active"]]:
                 if key in ids:
                     board.select(ids[key])
+            board.finish_restore()
             self.document(data.get("document"))
         except Exception:
             board.dispose()

@@ -1,4 +1,6 @@
+import ast
 import asyncio
+from pathlib import Path
 import sys
 
 import pytest
@@ -80,7 +82,7 @@ def test_preflight_and_safe_errors(desk, caplog):
             tools={
                 "test.fail": Tool(
                     "Bad",
-                    views={"qt6": next(iter(desk.tools.values())).views["qt6"]},
+                    views={"qt6": next(iter(desk.tools.values())).view_for("qt6")},
                     tab_taps=fail,
                 )
             },
@@ -106,3 +108,33 @@ def test_hold_drain(desk):
         assert entry.released
 
     asyncio.run(check())
+
+
+def test_new_backend_can_use_the_same_tools_without_loading_a_toolkit():
+    d = Desktop(backend="test_surface")
+    try:
+        d.add(outline)
+        d.add(inspector)
+        d.document("D")
+        assert d.dispatch("example.outline.open")
+        assert any(t.tool_id == "example.outline.tree" for t in d.sessions.values())
+    finally:
+        asyncio.run(d.shutdown())
+
+
+def test_desktop_and_plugins_keep_toolkit_imports_in_providers():
+    root = Path(__file__).resolve().parents[1]
+    native = {
+        "AppKit", "Foundation", "Quartz", "PySide6", "tkinter",
+        "pyrolyze_appkit", "pyrolyze_qt6", "pyrolyze_tk",
+    }
+    for base in ("src", "examples"):
+        for path in (root / base).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    modules = [name.name for name in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    modules = [node.module or ""]
+                else:
+                    continue
+                assert not native.intersection(m.split(".")[0] for m in modules), path

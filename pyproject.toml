@@ -9,9 +9,9 @@ requires-python = ">=3.12"
 dependencies = ["grip-core-py", "grip-pyrolyze", "pyrolyze", "Pillow>=11"]
 
 [project.optional-dependencies]
-qt6 = ["pyrolyze-qt6"]
-tk = ["pyrolyze-tk"]
-appkit = ["pyrolyze-appkit; sys_platform == 'darwin'", "pyobjc-framework-Quartz; sys_platform == 'darwin'"]
+qt6 = ["pyrolyze-qt6[desktop]"]
+tk = ["pyrolyze-tk[desktop]"]
+appkit = ["pyrolyze-appkit[desktop]; sys_platform == 'darwin'"]
 test = ["pytest"]
 
 [project.scripts]

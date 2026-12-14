@@ -2,27 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from time import monotonic
 
+from pyrolyze.desktop import PanelItem as Item
+from pyrolyze.motion import LayoutMotion
+
 from gryth import ToolLink
 
-from .appearance import THEMES, download, landscape
-
-
-@dataclass(frozen=True)
-class Item:
-    id: str
-    kind: str
-    label: str
-    action: Callable | None = None
-    value: object = None
-    enabled: bool = True
-    row: str = ""
-    weight: float = 1.0
+from .appearance import ANIMATIONS, THEMES, Wallpaper, download, landscape, swatch
 
 
 def settings_form(tab):
@@ -69,6 +59,19 @@ def settings_form(tab):
                 ),
             ]
         )
+    result.append(Item("animations", "heading", "Animations"))
+    for speed in ANIMATIONS:
+        result.append(
+            Item(
+                "animations-" + speed,
+                "choice",
+                speed.title(),
+                partial(change, animations=speed) if change else None,
+                speed == a.animations,
+                allowed,
+                row="animations",
+            )
+        )
     result.append(Item("theme", "heading", "Theme"))
     for i, (key, t) in enumerate(THEMES.items()):
         result.append(
@@ -80,6 +83,7 @@ def settings_form(tab):
                 key == a.theme,
                 allowed,
                 "palette" + str(i // 2),
+                image=swatch(t, a.zoom),
             )
         )
     url_hint = "One wide image across the desk. A custom HTTPS image overrides the theme wallpaper."
@@ -157,36 +161,21 @@ class Mount:
             return []
         return self.build(self.tab)
 
+    def floating_host(self):
+        if self.tab is None:
+            return None
+        return next((host for host in self.shell.desk.workbench.presentation.floating
+                     if host.tab.id == self.tab.id), None)
 
-class BaseSurface:
-    """Only the form layout is shared. Magic Tabs owns native page placement."""
-
-    def __init__(self, widget, mount):
-        self.widget, self.mount = widget, mount
-        self.shell = mount.shell
-        self.kind = mount.kind
-        self.controls = {}
-        self.items = {}
-        self.last = None
-
-    def invoke(self, key, *args):
-        item = self.items.get(key)
-        if (
-            item
-            and item.action
-            and item.enabled
-            and id(self.widget) in self.shell.views
-            and not (self.mount.tab and self.mount.tab.retired)
-        ):
-            if self.mount.tab and self.shell.desk.live(self.mount.tab.id):
-                self.mount.tab.last_control = key
-                self.shell.desk.workbench.select(self.mount.tab.id)
-            self.shell.desk.safe("action", key, item.action, *args)
-            self.shell.desk.changed()
-
-    def is_child(self):
-        bar = next((v for v in self.shell.views.values() if v.kind == "bar"), None)
-        return bar and self.window() is not None and self.window() != bar.window()
+    def invoke(self, item, *args):
+        if self.tab and self.tab.retired:
+            return
+        desk = self.shell.desk
+        if self.tab and desk.live(self.tab.id):
+            self.tab.last_control = item.id
+            desk.workbench.select(self.tab.id)
+        desk.safe("action", item.id, item.action, *args)
+        desk.changed()
 
     def accessible(self, item):
         return {
@@ -198,93 +187,33 @@ class BaseSurface:
             "back": "Return to application",
         }.get(item.id, item.label)
 
-    def refresh(self):
-        d = self.shell.desk
-        appearance = d.appearance.get()
-        self.a = appearance
-        self.t = appearance.palette
-        self.bg = self.t.panel if self.kind == "rail" else self.t.window
-        width = self.shell.rail_width() if self.kind == "rail" else self.width()
-        key = (
-            d.serial,
-            width,
-            self.viewport_height(),
-            appearance,
-            self.shell.image_version,
-        )
-        if key == self.last:
-            return
-        self.last = key
-        try:
-            rows = self.mount.items()
-        except Exception:
-            d.error("render", self.kind)
-            rows = [Item("error", "hint", "This tool could not render.")]
-            self.last = (d.serial, *key[1:])
-        self.items = {item.id: item for item in rows}
-        for name in set(self.controls) - self.items.keys():
-            self.remove(self.controls.pop(name))
-        z = appearance.zoom
-        font = 15 * z * appearance.font_scale / 10
-        gap = max(3, round(8 * z))
-        pad = round(14 * z)
-        total = max(1, width - 2 * pad - (13 if self.kind == "rail" else 0))
-        y = pad
-        self.begin(width)
-        groups = []
-        for item in rows:
-            if groups and item.row and item.row == groups[-1][0].row:
-                groups[-1].append(item)
-            else:
-                groups.append([item])
-        for group in groups:
-            if group[0].kind == "card" and total < 2 * (74 * z + 7 * font):
-                lanes = [[item] for item in group]
-            elif group[0].kind == "label" and len(group) == 4 and total < 14 * font:
-                lanes = [group[:1], group[1:]]
-            else:
-                lanes = [group]
-            for lane in lanes:
-                available = total - gap * (len(lane) - 1)
-                weight = sum(i.weight for i in lane)
-                x = pad
-                h = 0
-                for item in lane:
-                    w = max(1, round(available * item.weight / weight))
-                    size = max(
-                        9,
-                        round(
-                            font
-                            * {"heading": 1.08, "hint": 0.8, "card": 0.82}.get(
-                                item.kind, 0.88
-                            )
-                        ),
-                    )
-                    height = max(
-                        round((52 if item.kind == "card" else 32) * z), size + 12
-                    )
-                    if item.kind == "hint":
-                        height = max(
-                            height,
-                            round(
-                                size * 1.5 * (1 + len(item.label) * size * 0.58 // w)
-                            ),
-                        )
-                    if item.kind == "heading":
-                        y += round(4 * z)
-                    h = max(h, height)
-                    self.put(item, (x, y, w, height), size)
-                    x += w + gap
-                y += h + gap
-        self.end(y + pad)
+
+@dataclass
+class _RailTransition:
+    start: int
+    target: int
+    started: float
+    recipe: LayoutMotion
+    width: int
+
+    def advance(self, now: float) -> bool:
+        elapsed = now - self.started
+        duration = self.recipe.seconds
+        value, _ = self.recipe.curve.sample(self.start, self.target, 0, elapsed, duration)
+        self.width = round(value)
+        return elapsed < duration
 
 
 class Shell:
     def __init__(self, desk, module):
         self.desk, self.module = desk, module
         self.views = {}
+        self.backdrop = Wallpaper()
+        self.docking = None
+        self.strip_theme = None
         self.bar = Mount(self, "bar")
         self.sidebar = Mount(self, "rail")
+        self._rail_transition: _RailTransition | None = None
         self.image_status = ""
         self.image = None
         self.url = None
@@ -299,18 +228,54 @@ class Shell:
         self.after_join = None
         self.pending_drop = None
         self.modal = False
+        self.reload = None
+        self.reload_message = ""
+        self.restore_window = None
+
+    @property
+    def appearance(self):
+        return self.desk.appearance.get()
+
+    @property
+    def revision(self):
+        return self.desk.serial
+
+    @property
+    def sidebar_width(self):
+        # Start a drag from the current frame, even partway through expansion.
+        return self.rail_width()
+
+    @property
+    def title(self):
+        return f"{self.desk.navigation.brand} · {self.module.display_name}"
+
+    def request_close(self):
+        self.desk.stop()
+
+    def set_quit(self, quit_app):
+        self.desk.quit = quit_app
+
+    def invoke_menu(self, item):
+        self.desk.safe("menu", item.id, item.action)
+
+    def render_error(self, kind):
+        self.desk.error("render", kind)
 
     def resize(self, width):
+        self._rail_transition = None
+        self.desk.collapsed = False
         self.desk.sidebar_width = max(150, min(420, round(width)))
         self.desk.changed()
 
     def show_debug(self):
         if self.desk.navigation.allow_debug:
+            self._rail_transition = None
             self.desk.debug = True
             self.desk.collapsed = False
             self.desk.changed()
 
     def back(self):
+        self._rail_transition = None
         self.desk.debug = False
         self.desk.collapsed = False
         self.desk.changed()
@@ -321,18 +286,34 @@ class Shell:
     def expanded(self):
         return self.desk.debug and self.desk.navigation.allow_debug
 
-    def rail_width(self):
+    def _rail_target(self):
         d = self.desk
-        if not self.expanded() and d.navigation.navigation:
-            return 1
         return 82 if d.collapsed else d.sidebar_width
 
+    def rail_width(self):
+        transition = self._rail_transition
+        return transition.width if transition else self._rail_target()
+
+    def _rail_recipe(self):
+        policy = self.appearance.motion
+        reduced = getattr(self.module, "reduced_motion", None)
+        if not policy.mode.spatial or (reduced and reduced()):
+            return None
+        return policy.resolve(LayoutMotion)
+
     def collapse(self):
+        start = self.rail_width()
         self.desk.collapsed = not self.desk.collapsed
+        target = self._rail_target()
+        recipe = self._rail_recipe()
+        self._rail_transition = (
+            _RailTransition(start, target, monotonic(), recipe, start)
+            if recipe and start != target else None
+        )
         self.desk.changed()
 
     def menu_width(self):
-        return self.rail_width() if self.rail_width() > 1 else 145
+        return self.rail_width()
 
     def tear_out(self, tab_id, point):
         from pyrolyze.magic_tabs import Applied
@@ -525,7 +506,7 @@ class Shell:
 
     def rail(self):
         d = self.desk
-        if self.rail_width() == 1:
+        if not self.expanded() and d.navigation.navigation:
             return []
         rows = [
             Item(
@@ -533,6 +514,10 @@ class Shell:
             )
         ]
         if self.expanded():
+            if self.reload:
+                rows.append(Item("reload", "button", "Reload", self.reload))
+                if self.reload_message:
+                    rows.append(Item("reload-message", "hint", self.reload_message))
             rows.append(
                 Item(
                     "back",
@@ -580,6 +565,16 @@ class Shell:
                 rows.append(Item(f"error{i}", "hint", kind + " · " + name))
         return rows
 
+    def bind_tabs(self, docking):
+        self.docking = docking
+        self.strip_theme = None
+
+        def unbind():
+            if self.docking is docking:
+                self.docking = None
+
+        return unbind
+
     def wallpaper(self):
         a = self.desk.appearance.get()
         if self.image is not None:
@@ -615,6 +610,11 @@ class Shell:
         if not self.alive:
             return
         d = self.desk
+        if self.restore_window is not None:
+            bar = next((v for v in self.views.values() if v.kind == "bar"), None)
+            if bar and bar.window() is not None:
+                self.restore_window(bar.window())
+                self.restore_window = None
         if d.resetting:
             d.finish_reset()
             return
@@ -641,8 +641,23 @@ class Shell:
             d.windows.set(tuple(windows))
             d.changed()
         self.poll_image()
+        palette = d.appearance.get().palette
+        if self.strip_theme != palette:
+            # Older installed adapters keep their original tab colours.
+            if hasattr(self.docking, "set_tab_colors"):
+                self.docking.set_tab_colors(palette.tab_colors())
+            self.strip_theme = palette
+        transition = self._rail_transition
+        if transition and (transition.target != self._rail_target()
+                           or transition.recipe != self._rail_recipe()
+                           or not transition.advance(monotonic())):
+            self._rail_transition = None
         for v in tuple(self.views.values()):
+            if transition and v.kind == "bar":
+                # The toolbar and rail share a width even before native layout catches up.
+                v.last = None
             v.refresh()
+        self.backdrop.refresh(self.wallpaper(), a.regions)
         if self.after_join:
             tab = self.after_join
             self.after_join = None

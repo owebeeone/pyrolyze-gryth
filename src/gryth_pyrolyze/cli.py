@@ -5,6 +5,8 @@ import asyncio
 import os
 from pathlib import Path
 
+from pyrolyze.desktop import DEFAULT_DESKTOP_BACKEND
+
 from gryth import ToolLink
 
 from . import Desktop, Navigation
@@ -27,23 +29,15 @@ def menu(d):
     ]
 
 
-def example(backend, **options):
+def example(backend, *, snapshot=None, **options):
+    import inspector
+    import outline
+
     d = Desktop(
         backend=backend,
         navigation=Navigation("Gryth", navigation=menu, allow_debug=True),
         **options,
     )
-    d.debug = True
-    d.workspace.set("Field notes")
-    d.add(welcome_plugin)
-    d.add(settings_plugin)
-    d.add(help_plugin)
-    import inspector
-    import outline
-
-    d.add(outline.plugin)
-    d.add(inspector.plugin)
-
     def setup(desk):
         desk.debug = True
         desk.document("Field notes")
@@ -51,18 +45,29 @@ def example(backend, **options):
         desk.open(ToolLink("welcome"))
         desk.settings()
 
-    d.setup = setup
-    if not d.load():
-        d.setup(d)
+    try:
+        d.debug = True
+        d.workspace.set("Field notes")
+        for plugin in (welcome_plugin, settings_plugin, help_plugin, outline.plugin, inspector.plugin):
+            d.add(plugin)
+        d.setup = setup
+        if snapshot is not None:
+            d.restore(snapshot)
+        elif not d.load():
+            d.setup(d)
+    except Exception:
+        asyncio.run(d.shutdown())
+        raise
     return d
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "backend", choices=["qt6", "tk", "appkit"], nargs="?", default="qt6"
+        "backend", nargs="?", default=DEFAULT_DESKTOP_BACKEND
     )
     parser.add_argument("--seconds", type=float)
+    parser.add_argument("--tab-chooser", action="store_true")
     parser.add_argument("--memory", action="store_true")
     parser.add_argument("--example", action="store_true")
     parser.add_argument("--image-host", action="append", default=[])
@@ -73,20 +78,22 @@ def main():
         if args.memory
         else Path.home() / ".gryth" / (args.backend + ".json"),
         image_hosts=args.image_host,
+        show_tab_chooser=args.tab_chooser,
     )
     if args.example:
-        d = example(args.backend, **options)
-    else:
-        d = Desktop(backend=args.backend, **options)
-        d.add(welcome_plugin)
-        d.add(settings_plugin)
-        d.add(help_plugin)
-        if not d.load():
-            d.open(ToolLink("welcome"))
+        from ._reload import run_example
+
+        return run_example(example(args.backend, **options), args.seconds)
+    d = Desktop(backend=args.backend, **options)
+    d.add(welcome_plugin)
+    d.add(settings_plugin)
+    d.add(help_plugin)
+    if not d.load():
+        d.open(ToolLink("welcome"))
     try:
         root = d.mount()
         try:
-            return d.host.module.run(root, d, args.seconds)
+            return d.host.module.run(root, d.host, args.seconds)
         finally:
             d.save()
             d.host.close()

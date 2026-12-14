@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from PIL import Image, ImageDraw, ImageOps
+from pyrolyze.motion import BackgroundMotion, ButtonMotion, LayoutMotion, Mode, MotionPolicy
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,26 @@ class Theme:
     window: str
     text: str
     accent: str
+    on_accent: str = "#111827"
+
+    def tab_colors(self):
+        def blend(base, tint):
+            return "#" + "".join(
+                f"{round(a * 0.7 + b * 0.3):02x}"
+                for a, b in zip(bytes.fromhex(base[1:]), bytes.fromhex(tint[1:]))
+            )
+
+        return {
+            "canvas": self.canvas,
+            "idle": self.window,
+            "hover": blend(self.window, self.accent),
+            "text": self.text,
+            "grip": blend(self.text, self.window),
+            "selected": self.accent,
+            "selected_text": self.on_accent,
+            "selected_grip": blend(self.on_accent, self.accent),
+            "underline": blend(self.accent, self.on_accent),
+        }
 
 
 THEMES = {
@@ -42,6 +63,14 @@ THEMES = {
 }
 
 
+ANIMATIONS = {
+    "off": MotionPolicy(mode=Mode.INSTANT),
+    "fast": MotionPolicy(layout=LayoutMotion(duration_ms=120), button=ButtonMotion(70), background=BackgroundMotion(120)),
+    "medium": MotionPolicy(layout=LayoutMotion(duration_ms=280), button=ButtonMotion(140), background=BackgroundMotion(280)),
+    "slow": MotionPolicy(layout=LayoutMotion(duration_ms=850), button=ButtonMotion(400), background=BackgroundMotion(850)),
+}
+
+
 @dataclass(frozen=True)
 class Appearance:
     theme: str = "light"
@@ -49,6 +78,11 @@ class Appearance:
     font_scale: float = 10.0
     themed: bool = True
     wallpaper: str = ""
+    animations: str = "medium"
+
+    @property
+    def motion(self) -> MotionPolicy:
+        return ANIMATIONS[self.animations]
 
     @property
     def palette(self):
@@ -58,6 +92,7 @@ class Appearance:
         v = replace(self, **changes)
         if (
             v.theme not in THEMES
+            or v.animations not in ANIMATIONS
             or type(v.themed) != bool
             or not isinstance(v.wallpaper, str)
         ):
@@ -132,7 +167,41 @@ def swatch(theme, z):
     return im.resize((round(52 * z), round(34 * z)))
 
 
-def crop(im, w, h, position=0.0):
-    wide = round(w * 1.08)
-    offset = round((wide - w) * position)
-    return ImageOps.fit(im, (wide, h)).crop((offset, 0, offset + w, h))
+class Wallpaper:
+    """Fit one image to the desk. Native layers reveal it in window coordinates."""
+
+    def __init__(self):
+        self.layers = {}
+        self.source = self.fitted = None
+        self.revision = 0
+
+    def attach(self, widget, layer, region=None):
+        self.layers[widget] = (layer, region)
+        layer.last_box = None
+
+    def detach(self, widget):
+        entry = self.layers.pop(widget, None)
+        if entry:
+            entry[0].clear()
+
+    def refresh(self, source, regions):
+        empty = {r.id for r in regions if not r.tabs}
+        if source is not self.source:
+            self.source = source
+            self.fitted = None
+        for layer, region in self.layers.values():
+            if source is None or (region is not None and region not in empty):
+                if layer.last_box is not None:
+                    layer.clear()
+                    layer.last_box = None
+                continue
+            bounds = layer.bounds()
+            if not bounds:
+                continue
+            size, box = bounds
+            if self.fitted is None or self.fitted.size != size:
+                self.fitted = ImageOps.fit(source, size, method=Image.Resampling.BILINEAR)
+                self.revision += 1
+            if (self.revision, box) != layer.last_box:
+                layer.draw(self.fitted.crop(box))
+                layer.last_box = (self.revision, box)

@@ -16,6 +16,7 @@ def test_reopen_reset_and_drafts(tmp_path):
         theme="nord",
         zoom=1.3,
         font_scale=7,
+        animations="slow",
         themed=False,
         wallpaper="https://example.org/test.png",
     )
@@ -27,15 +28,30 @@ def test_reopen_reset_and_drafts(tmp_path):
     d = example("tk", store=path)
     try:
         assert d.appearance.get().theme == "nord" and len(d.sessions) == 4
+        assert d.appearance.get().animations == "slow"
         sink = next(t for t in d.sessions.values() if t.source)
         assert d.sessions[sink.source].key == source.key
         d.edit("Field notes", "draft")
         assert d.reset()
         assert not path.exists() and len(d.workbench.snapshot.regions) == 2
         assert len(d.sessions) == 3 and d.appearance.get() == Appearance()
+        assert d.appearance.get().animations == "medium"
         assert d.documents.get()["Field notes"] == "draft"
     finally:
         asyncio.run(d.shutdown())
+
+
+def test_animation_choices():
+    from pyrolyze.motion import Mode
+
+    a = Appearance()
+    assert a.change(animations="off").motion.mode == Mode.INSTANT
+    policies = [a.change(animations=speed).motion for speed in ("fast", "medium", "slow")]
+    for family in ("layout", "button", "background"):
+        fast, medium, slow = [getattr(policy, family).duration_ms for policy in policies]
+        assert 0 < fast < medium < slow
+    with pytest.raises(ValueError):
+        a.change(animations="invalid")
 
 
 def test_external_and_memory(tmp_path):

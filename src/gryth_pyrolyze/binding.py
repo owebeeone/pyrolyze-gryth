@@ -97,7 +97,7 @@ class Binding:
                     raise ValueError("duplicate tab producer")
                 register(self.stack, self.home, tap)
                 provided.update(tap.provides)
-            self.body = self.tool.views[self.desk.backend]
+            self.body = self.tool.view_for(self.desk.backend)
         else:
             from .components import missing
 

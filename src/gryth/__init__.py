@@ -60,6 +60,10 @@ class Tool:
         object.__setattr__(self, "link_fields", tuple(self.link_fields))
         object.__setattr__(self, "exports", tuple(self.exports))
 
+    def view_for(self, backend):
+        """Prefer an explicit override, then the portable view."""
+        return self.views.get(backend, self.views.get("*"))
+
     def validate(self, params, wired=False):
         fields = {f.name: f for f in self.link_fields}
         if set(params) - fields.keys():

@@ -4,18 +4,23 @@
 """Mount transformed plugin content using the tab's long-lived matching context."""
 
 from grip_pyrolyze import GRIP_CONTEXT_KEY, use_grip
-from pyrolyze.api import ComponentRef, app_context_override, pyrolyze
+from pyrolyze.api import ComponentRef, app_context_override, pyrolyze, use_memo
 from pyrolyze.magic_tabs import Arrangement, Workbench, WorkbenchView
+from pyrolyze.motion import MOTION_POLICY
 from pyrolyze.windows import WindowRoot
 
 from gryth import Plugin, Tool
+
+from .shell import Mount
 
 
 @pyrolyze
 def app(desktop, surface: ComponentRef[[Workbench, Arrangement]]):
     board = use_grip(desktop.board_key)
-    with WindowRoot():
-        WorkbenchView(board, surface)
+    appearance = use_grip(desktop.keys.APPEARANCE)
+    with app_context_override[MOTION_POLICY](appearance.motion):
+        with WindowRoot():
+            WorkbenchView(board, surface)
 
 
 @pyrolyze
@@ -27,8 +32,11 @@ def ToolBody(context):
 
 @pyrolyze
 def Panel(tab, build):
-    view: ComponentRef[[object, object]] = tab.desk.host.module.panel
-    view(tab, build)
+    owner = use_memo(
+        lambda: Mount(tab.desk.host, "page", tab, build), deps=(tab, build)
+    )
+    view: ComponentRef[[object]] = tab.desk.host.module.panel
+    view(owner)
 
 
 @pyrolyze
@@ -71,7 +79,7 @@ def help_form(tab):
         Item(
             "views",
             "hint",
-            "Close a floating window to dock it again. Use Settings to change the display for the entire desk.",
+            "Click × on a tab or close its floating window to close that view. Drag the window’s dock handle back to keep the view.",
         ),
         Item(
             "about",
@@ -121,7 +129,7 @@ def welcome_form(tab):
         Item(
             "tips",
             "hint",
-            "Open tools from the left menu. Use Unsplit / Join to reunite panes. Close a floating window to dock its tab.",
+            "Open tools from the left menu. Use Unsplit / Join to reunite panes. Drag a floating tab back to dock it. Closing its window closes the tab.",
         ),
     ]
 
@@ -147,4 +155,4 @@ def settings_plugin(keys):
 
 
 def all_views(component):
-    return {backend: component for backend in ("qt6", "tk", "appkit")}
+    return {"*": component}
