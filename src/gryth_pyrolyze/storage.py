@@ -86,7 +86,7 @@ class Persistence:
                 not isinstance(key, str)
                 or not key
                 or key in entries
-                or row["region"] not in regions
+                or (row["region"] not in regions and row["region"] not in self.lazy_panes)
                 or type(row["floating"]) is not bool
                 or (row["source"] is not None and not isinstance(row["source"], str))
             ):
@@ -122,6 +122,8 @@ class Persistence:
                 saved["animations"] = "system"
             from .appearance import THEMES
 
+            if saved.get("theme") == "nord":
+                saved["theme"] = "gyldan"
             if saved.get("theme") not in THEMES:
                 saved["theme"] = "light"
             appearance = Appearance().change(**saved)
@@ -219,11 +221,9 @@ class Persistence:
         self.window_size = None
         self.sidebar_width = 200
         self.debug = self.collapsed = False
-        self.workbench = type(self.workbench)(
-            self, ("main", "side"), PaneGroup(("main", "side"), weights=(3, 2))
-        )
+        self.workbench = self.new_board()
         if not self.external:
-            self.appearance.set(Appearance())
+            self.appearance.set(self.default_appearance)
         self.resetting = False
         self.safe("setup", "desktop", self.setup, self)
         self.board_atom.set(self.workbench)

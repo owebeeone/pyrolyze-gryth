@@ -21,6 +21,17 @@ class Theme:
     accent: str
     on_accent: str = "#111827"
 
+    border: str = "#414956"
+    muted: str = "#adb5c3"
+    selection: str | None = None
+    link: str = "#89b6ff"
+    faint: str = "#8591a2"
+    ok: str = "#57cf99"
+    warn: str = "#efb35b"
+    error: str = "#ff808b"
+    number: str = "#c3ccff"
+    flash: str = "#493f24"
+
     def tab_colors(self):
         def blend(base, tint):
             return "#" + "".join(
@@ -43,13 +54,18 @@ class Theme:
 
 THEMES = {
     "light": Theme(
-        "Graphite Light", "light", "#e6e7ea", "#dcdee3", "#f5f6f8", "#2b2e33", "#4f7fe0"
+        "Graphite Light", "light", "#e6e7ea", "#dcdee3", "#f5f6f8", "#2b2e33", "#4f7fe0",
+        border="#b8bec9", muted="#566174", faint="#747e8c", link="#1f63c4",
+        ok="#19794a", warn="#a8650a", error="#c22f3d", number="#3847a8", flash="#fbf0c9",
     ),
     "dark": Theme(
         "Graphite Dark", "dark", "#1f2125", "#26282d", "#2c2f34", "#d6d8dd", "#6f9bff"
     ),
-    "nord": Theme(
-        "Nord", "dark", "#2e3440", "#353c4a", "#3b4252", "#e5e9f0", "#88c0d0"
+    "gyldan": Theme(
+        "Gyldan Dark", "dark", "#0e1116", "#1c232e", "#151a22", "#dde3ee", "#e2b04a",
+        "#1a1405", border="#262f3d", muted="#8b96aa", selection="#243347", link="#6cb6ff",
+        faint="#5b667a", ok="#4cc38a", warn="#e5a13a", error="#f0616d",
+        number="#b6c2ff", flash="#3a3214",
     ),
     "solar": Theme(
         "Solarized Light",
@@ -59,6 +75,8 @@ THEMES = {
         "#fdf6e3",
         "#586e75",
         "#268bd2",
+        border="#c4beac", muted="#586e75", faint="#76898a", link="#176a9c",
+        ok="#39754d", warn="#926500", error="#b82c2b", number="#5856a0", flash="#f6e6ae",
     ),
 }
 

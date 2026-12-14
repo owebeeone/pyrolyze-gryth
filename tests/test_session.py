@@ -14,7 +14,7 @@ def test_reopen_reset_and_drafts(tmp_path):
     d = example("tk", store=path)
     d.window_size = (991, 622)
     d.update_appearance(
-        theme="nord",
+        theme="gyldan",
         zoom=1.3,
         font_scale=7,
         animations="slow",
@@ -29,7 +29,7 @@ def test_reopen_reset_and_drafts(tmp_path):
     d = example("tk", store=path)
     try:
         assert d.window_size == (991, 622)
-        assert d.appearance.get().theme == "nord" and len(d.sessions) == 4
+        assert d.appearance.get().theme == "gyldan" and len(d.sessions) == 4
         assert d.appearance.get().animations == "slow"
         sink = next(t for t in d.sessions.values() if t.source)
         assert d.sessions[sink.source].key == source.key

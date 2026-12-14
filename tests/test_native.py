@@ -584,7 +584,7 @@ def exercise(d):
             assert widget.winfo_ismapped() and widget.winfo_width() == d.sidebar_width
     else:
         assert window.title() == "Gryth · AppKit"
-    assert view("nord").width() > 150 and view("welcome").width() > 150
+    assert view("gyldan").width() > 150 and view("welcome").width() > 150
     for speed in ("slow", "system", "off", "fast", "medium"):
         click("animations-" + speed)
         yield
@@ -678,7 +678,7 @@ def exercise(d):
     yield
     yield from close_gestures(d, window)
     yield from resize_sidebar(d, view("split"))
-    check_panel(view("nord"))
+    check_panel(view("gyldan"))
     check_panel(view("welcome"))
     assert "Field notes" in view("welcome").items["workspace-name"].label
     assert view("split").kind == "rail"
@@ -784,7 +784,7 @@ def exercise(d):
         next(t.id for t in d.sessions.values() if t.tool_id == "example.outline.tree")
     )
     yield
-    click("nord")
+    click("gyldan")
     yield
     check_appearance()
     click("zoom+")
@@ -794,7 +794,7 @@ def exercise(d):
     click("themed")
     yield
     a = d.appearance.get()
-    assert (a.theme, a.zoom, a.font_scale, a.themed) == ("nord", 1.05, 9.5, False)
+    assert (a.theme, a.zoom, a.font_scale, a.themed) == ("gyldan", 1.05, 9.5, False)
     settings = view("solar").mount.tab
     change = settings.read(d.keys.SET_APPEARANCE)
     change(zoom=1.5, font_scale=15, theme="dark")
@@ -896,7 +896,7 @@ def exercise(d):
     assert len(d.sessions) == 3 and d.appearance.get().theme == "light"
     check_appearance()
     assert view("welcome").mount.tab is not welcome
-    settings = view("nord").mount.tab
+    settings = view("gyldan").mount.tab
     layout = d.workbench.snapshot.docking_layout
     d.workbench.split(settings.id, region="main", edge="below")
     yield

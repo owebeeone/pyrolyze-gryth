@@ -68,11 +68,32 @@ class Board(Workbench):
     def host(self):
         return self.desktop.host
 
+    def _ensure_pane(self, region):
+        expand = self.desktop.lazy_panes.get(region)
+        if expand and not self._layouts.knows(region):
+            self._layouts.split(expand(self.presentation.docking_layout))
+            self._layouts.commit_layout()
+            return True
+        return False
+
+    def _open(self, descriptor, region):
+        expanded = self._ensure_pane(region)
+        result = super()._open(descriptor, region)
+        if expanded and isinstance(result, Rejected):
+            self._layouts.split(self.presentation.docking_layout)
+            self._layouts.commit_layout()
+        return result
+
+    def _dock(self, host):
+        if host in self.presentation.floating:
+            self._ensure_pane(host.home)
+        return super()._dock(host)
+
     def _publish(self, *, terminal=False):
         # Moves, closes and tear-outs all publish here. Do the reduction before
         # any native backend sees a transient empty pane. Restore opens tabs
         # individually, so wait until the complete snapshot has been replayed.
-        if not terminal and any(".split-" in r.id for r in self.snapshot.regions):
+        if not terminal and (self.desktop.lazy_panes or any(".split-" in r.id for r in self.snapshot.regions)):
             current = self._layouts.arrange(self._tabs, self._floating, self._active, 0)
             occupied = {r.id for r in self.snapshot.regions if r.tabs}
             if any(not r.tabs and r.id in occupied for r in current.regions):
@@ -96,10 +117,17 @@ class Board(Workbench):
             if base in panes and not panes[base].tabs and base not in remove:
                 remove.add(base)
                 promote[name] = base
+        remove.update(name for name in self.desktop.lazy_panes
+                      if name in panes and not panes[name].tabs and name not in promote.values())
         if not remove:
             return False
 
         layout = _reduce_layout(state.docking_layout, remove, promote)
+        initial = self.desktop.initial_layout
+        if (self.desktop.lazy_panes and isinstance(layout, PaneGroup)
+                and isinstance(initial, PaneGroup) and layout.children == initial.children
+                and layout.vertical == initial.vertical and remove.intersection(self.desktop.lazy_panes)):
+            layout = initial
         for source, target in promote.items():
             for tab in panes[source].tabs:
                 self._layouts.move(tab.id, target, None)
@@ -193,6 +221,9 @@ class Desktop(Persistence):
         show_tab_chooser=False,
         navigation=None,
         roles=None,
+        layout=None,
+        lazy_panes=None,
+        default_theme="light",
         store=None,
         appearance=None,
         read_only=False,
@@ -206,6 +237,9 @@ class Desktop(Persistence):
         self.show_tab_chooser = show_tab_chooser
         self.navigation = navigation or Navigation()
         self.roles = {"browser": "main", "crew": "side", **(roles or {})}
+        self.initial_layout = layout or PaneGroup(("main", "side"), weights=(3, 2))
+        self.lazy_panes = dict(lazy_panes or {})
+        self.default_appearance = Appearance().change(theme=default_theme)
         self.owns_grok = grok is None
         self.grok = grok or Grok(GripRegistry())
         self.uid = uuid4().hex
@@ -240,9 +274,7 @@ class Desktop(Persistence):
         self.external = appearance is not None
         self.image_hosts = frozenset(image_hosts)
         self.pending_floats = []
-        self.workbench = Board(
-            self, ("main", "side"), PaneGroup(("main", "side"), weights=(3, 2))
-        )
+        self.workbench = self.new_board()
 
         def root(grip, value):
             return register(self.stack, self.home, atom(grip, initial=value))
@@ -258,7 +290,7 @@ class Desktop(Persistence):
         self.documents = root(k.DOCUMENTS, frozen({}))
         self.current = root(k.DOCUMENT, None)
         self.appearance = (
-            appearance if self.external else atom(k.APPEARANCE, initial=Appearance())
+            appearance if self.external else atom(k.APPEARANCE, initial=self.default_appearance)
         )
         if self.external and k.APPEARANCE not in appearance.provides:
             raise ValueError("appearance provider must use this Grok's appearance grip")
@@ -485,6 +517,19 @@ class Desktop(Persistence):
         result = self.safe("command", name, self.commands[name].run, state)
         return result is not False and not isinstance(result, Rejected)
 
+    def new_board(self):
+        def regions(node):
+            if isinstance(node, str):
+                yield node
+            else:
+                for child in node.children:
+                    yield from regions(child)
+
+        names = tuple(regions(self.initial_layout))
+        if "main" not in names:
+            raise ValueError("layout must include main")
+        return Board(self, names, self.initial_layout)
+
     def bind(self, request):
         from .components import ToolBody
 
@@ -524,7 +569,7 @@ class Desktop(Persistence):
             preferred = self.roles.get(self.tools[link.tool_id].role, "main")
             region = (
                 preferred
-                if any(r.id == preferred for r in self.workbench.presentation.regions)
+                if preferred in self.lazy_panes or any(r.id == preferred for r in self.workbench.presentation.regions)
                 else "main"
             )
         return self.workbench.open((link, uuid4().hex), region=region)
