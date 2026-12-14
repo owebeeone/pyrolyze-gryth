@@ -151,33 +151,73 @@ def drag_back(view, cancel):
     if backend == "qt6":
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QApplication
 
-        # Keep the intended target exposed even on a small display.
-        window.move(pane.mapToGlobal(QPoint(pane.width() - 25, 10)))
+        covered = QApplication.platformName() == "windows"
+        position = QPoint(pane.width() - 25, 10)
+        if covered:
+            pane.window().raise_()
+            position = pane.rect().center() - QPoint(145, 115)
+            window.setWindowOpacity(0.8)
+            window.raise_()
+        window.move(pane.mapToGlobal(position))
         yield
         dest = header.mapFromGlobal(pane.mapToGlobal(pane.rect().center()))
+        previous = window.windowOpacity()
+        if covered and cancel:
+            QTest.mousePress(header, Qt.LeftButton, pos=header.rect().center())
+            QTest.mouseMove(header, dest)
+            yield
+            assert window.windowOpacity() == 0
+            # Release away from the painted destination.
+            QTest.mouseRelease(header, Qt.LeftButton, pos=header.rect().center())
+            assert window.windowOpacity() == previous
         QTest.mousePress(header, Qt.LeftButton, pos=header.rect().center())
+        assert window.windowOpacity() == previous
         QTest.mouseMove(header, dest)
         yield
+        if covered:
+            assert window.isVisible() and window.windowOpacity() == 0
         assert host.docking._marker.painted
         if cancel:
             QTest.keyClick(header, Qt.Key_Escape)
         QTest.mouseRelease(header, Qt.LeftButton, pos=dest)
+        if cancel:
+            assert window.windowOpacity() == previous
     elif backend == "tk":
         area = pane.notebook.master
         x, y = area.winfo_rootx(), area.winfo_rooty()
-        window.geometry(f"+{x + area.winfo_width() - 25}+{y}")
+        covered = sys.platform == "win32"
+        if covered:
+            window.geometry(f"+{x + area.winfo_width() // 2 - 145}+{y + area.winfo_height() // 2 - 115}")
+            window.attributes("-alpha", 0.8)
+            window.lift()
+        else:
+            window.geometry(f"+{x + area.winfo_width() - 25}+{y}")
         yield
         dest = dict(x=x + area.winfo_width() // 2 - header.winfo_rootx(),
                     y=y + area.winfo_height() // 2 - header.winfo_rooty())
         header.focus_force()
+        sources = (window, header.winfo_toplevel()) if covered else ()
+        previous = [w.attributes("-alpha") for w in sources]
+        if covered and cancel:
+            header.event_generate("<ButtonPress-1>", x=10, y=12)
+            header.event_generate("<B1-Motion>", state=256, **dest)
+            yield
+            assert all(w.attributes("-alpha") == 0 for w in sources)
+            header.event_generate("<ButtonRelease-1>", x=10, y=12)
+            assert [w.attributes("-alpha") for w in sources] == previous
         header.event_generate("<ButtonPress-1>", x=10, y=12)
+        assert [w.attributes("-alpha") for w in sources] == previous
         header.event_generate("<B1-Motion>", state=256, **dest)
         yield
+        assert all(w.winfo_ismapped() and w.attributes("-alpha") == 0 for w in sources)
         assert host.docking._painted is not None
         if cancel:
             header.event_generate("<Escape>")
         header.event_generate("<ButtonRelease-1>", **dest)
+        if cancel:
+            assert [w.attributes("-alpha") for w in sources] == previous
     else:
         import AppKit as A
 
@@ -563,6 +603,39 @@ def exercise(d):
     check_panel(view("welcome"))
     child = view("welcome")
     check_caption(child.window())
+    if sys.platform == "win32":
+        handle = child.float_header
+        floating_window = child.window()
+        if d.backend == "tk" and sys.getwindowsversion().build >= 14393:
+            import ctypes as c
+
+            assert child.unified and "Drag to dock" in handle.cget("text")
+            assert not floating_window.overrideredirect()
+            for state in ("normal", "zoomed", "normal"):
+                floating_window.state(state)
+                yield
+                assert handle.winfo_viewable()
+                assert handle.winfo_rooty() + handle.winfo_height() <= floating_window.winfo_rooty()
+                assert child.body.winfo_y() == 0
+                user = c.windll.user32
+                user.GetAncestor.restype = user.GetWindow.restype = c.c_void_p
+                popup = user.GetAncestor(c.c_void_p(handle.winfo_id()), 2)
+                owner = user.GetAncestor(c.c_void_p(floating_window.winfo_id()), 2)
+                assert user.GetWindow(c.c_void_p(popup), 4) == owner
+        elif d.backend == "qt6":
+            from PySide6.QtCore import Qt
+            from PySide6.QtWidgets import QApplication
+
+            if QApplication.platformName() == "windows" and hasattr(Qt, "ExpandedClientAreaHint"):
+                assert child.unified and "Drag to dock" in handle.text()
+                assert floating_window.windowFlags() & Qt.ExpandedClientAreaHint
+                assert not window.windowFlags() & Qt.ExpandedClientAreaHint
+                for show in (floating_window.showMaximized, floating_window.showNormal):
+                    show()
+                    yield
+                    assert handle.isVisible()
+                    assert handle.geometry().right() < floating_window.width() - 140
+                    assert handle.geometry().bottom() < child.scroll.y()
     for theme in ("dark", "light"):
         click(theme)
         yield
