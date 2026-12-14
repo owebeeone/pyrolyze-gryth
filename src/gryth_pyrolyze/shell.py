@@ -170,7 +170,8 @@ class Mount:
         return self.build(self.tab)
 
     def floating_host(self):
-        if self.tab is None:
+        # Older providers attach the grip to a single panel instead.
+        if self.tab is None or hasattr(self.shell.module, "Caption"):
             return None
         return next((host for host in self.shell.desk.workbench.presentation.floating
                      if host.tab.id == self.tab.id), None)
@@ -216,6 +217,7 @@ class Shell:
     def __init__(self, desk, module):
         self.desk, self.module = desk, module
         self.views = {}
+        self.captions = {}
         self.backdrop = Wallpaper()
         self.docking = None
         self.strip_theme = None
@@ -239,6 +241,7 @@ class Shell:
         self.reload = None
         self.reload_message = ""
         self.restore_window = None
+        self.restore_size = desk.window_size
 
     @property
     def appearance(self):
@@ -576,6 +579,30 @@ class Shell:
                 rows.append(Item(f"error{i}", "hint", kind + " · " + name))
         return rows
 
+    def attach_caption(self, floating, widget):
+        self.captions[id(widget)] = self.module.Caption(widget, self, floating)
+
+    def detach_caption(self, widget):
+        caption = self.captions.pop(id(widget), None)
+        if caption is not None and caption.float_header is not None:
+            caption.remove_header()
+
+    def refresh_captions(self):
+        for caption in tuple(self.captions.values()):
+            if not self.docking or not caption.window():
+                continue
+            if caption.float_header is None:
+                caption.float_header = caption.create_header()
+                self.docking.bind_floating(caption.float_header, caption.floating)
+            appearance = self.appearance
+            key = (appearance, caption.width())
+            if key != caption.last:
+                caption.last = key
+                caption.t = appearance.palette
+                caption.header_height = round(32 * appearance.zoom)
+                caption.header_text = f"⠿   {caption.floating.tab.title}   ·   Drag to dock"
+                caption.arrange()
+
     def bind_tabs(self, docking):
         self.docking = docking
         self.strip_theme = None
@@ -625,11 +652,18 @@ class Shell:
         if reduced != d.reduced.get():
             d.reduced.set(reduced)
             d.changed()
-        if self.restore_window is not None:
+        d.delivery.drain()
+        if self.restore_window is not None or (d.store and hasattr(self.module, "window_size")):
             bar = next((v for v in self.views.values() if v.kind == "bar"), None)
-            if bar and bar.window() is not None:
-                self.restore_window(bar.window())
-                self.restore_window = None
+            if bar and (window := bar.window()) is not None:
+                if self.restore_window is not None:
+                    self.restore_window(window)
+                    self.restore_window = self.restore_size = None
+                elif self.restore_size:
+                    self.module.resize_window(window, *self.restore_size)
+                    self.restore_size = None
+                elif size := self.module.window_size(window):
+                    d.window_size = size
         if d.resetting:
             d.finish_reset()
             return
@@ -667,6 +701,7 @@ class Shell:
                            or transition.recipe != self._rail_recipe()
                            or not transition.advance(monotonic())):
             self._rail_transition = None
+        self.refresh_captions()
         for v in tuple(self.views.values()):
             if transition and v.kind == "bar":
                 # The toolbar and rail share a width even before native layout catches up.
@@ -695,8 +730,10 @@ class Shell:
             if not any(f.tab.id == tab.id for f in a.floating):
                 self.pending_drop = None
             else:
-                for view in self.views.values():
-                    if view.mount.tab is tab and view.width() > 5 and view.is_child():
+                candidates = self.captions if hasattr(self.module, "Caption") else self.views
+                for view in candidates.values():
+                    if (view.floating and view.floating.tab.id == tab.id
+                            and view.width() > 5 and view.window()):
                         self.pending_drop = None
                         view.place_float(point)
                         break
@@ -707,6 +744,7 @@ class Shell:
             self.focus_menu = False
         signature = (
             d.workbench.snapshot.revision,
+            d.window_size,
             d.sidebar_width,
             d.appearance.get(),
             d.document_id,
@@ -721,4 +759,5 @@ class Shell:
 
     def close(self):
         self.alive = False
+        self.desk.delivery.close()
         self.pool.shutdown(wait=False, cancel_futures=True)

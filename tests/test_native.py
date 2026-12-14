@@ -156,6 +156,14 @@ def drag_back(view, cancel):
         covered = QApplication.platformName() == "windows"
         position = QPoint(pane.width() - 25, 10)
         if covered:
+            # Windows may deny foreground activation during an unattended run.
+            # Keep just this test's source and destination above unrelated apps.
+            import ctypes as c
+
+            for target in (pane.window(), window):
+                assert c.windll.user32.SetWindowPos(
+                    c.c_void_p(int(target.winId())), c.c_void_p(-1), 0, 0, 0, 0, 0x13
+                )
             pane.window().raise_()
             position = pane.rect().center() - QPoint(145, 115)
             window.setWindowOpacity(0.8)
@@ -178,7 +186,7 @@ def drag_back(view, cancel):
         yield
         if covered:
             assert window.isVisible() and window.windowOpacity() == 0
-        assert host.docking._marker.painted
+        assert host.docking._marker.painted, (host.docking._marker.drop, view.floating.tab.id, cancel)
         if cancel:
             QTest.keyClick(header, Qt.Key_Escape)
         QTest.mouseRelease(header, Qt.LeftButton, pos=dest)
@@ -438,6 +446,8 @@ def exercise(d):
         elif d.backend == "tk":
             from tkinter.ttk import Notebook
 
+            # The Toplevel and the newly packed tab content negotiate size at idle.
+            panel.update_idletasks()
             area = panel
             while area != panel.winfo_toplevel() and not isinstance(area, Notebook):
                 area = area.master
@@ -445,7 +455,7 @@ def exercise(d):
             assert panel.winfo_width() == area.winfo_width()
             assert panel.winfo_rooty() + panel.winfo_height() == (
                 area.winfo_rooty() + area.winfo_height()
-            )
+            ), (panel.winfo_geometry(), area.winfo_geometry())
 
     def check_tab_colors():
         palette = d.appearance.get().palette
@@ -552,6 +562,15 @@ def exercise(d):
         # Keep scrollbar, resize and docking targets exposed to winfo_containing.
         window.attributes("-topmost", True)
     check_appearance()
+    assert d.window_size == host.module.window_size(window)
+    assert d.window_size[0] <= 1080 and d.window_size[1] <= 720
+    host.module.resize_window(window, 1160, 790)
+    yield
+    assert d.window_size == host.module.window_size(window)
+    assert d.save()
+    import json
+
+    assert json.loads(d.store.read_text(encoding="utf8"))["window_size"] == list(d.window_size)
     if d.backend == "qt6":
         assert window.windowTitle() == "Gryth · Qt 6"
         # The uncrowded Welcome tab must fit its title between grip and close.
@@ -583,6 +602,55 @@ def exercise(d):
         expected = ("off" if host.module.reduced_motion() else "medium") if speed == "system" else speed
         assert view("animations").items["animations"].label == "Animations · " + expected.title()
         assert actual == (None if expected == "off" else appearance.motion.layout)
+    import plain_tool
+
+    d.add(lambda keys: plain_tool.plugin(d.backend, keys))
+    custom = d.open(ToolLink("test.native.custom")).tab_id
+    binding = d.sessions[custom]
+    yield
+    from threading import Thread, get_ident
+
+    worker = Thread(target=plain_tool.deliver, args=("ready",))
+    worker.start()
+    worker.join()
+    assert not plain_tool.events
+    yield
+    assert plain_tool.events == [(get_ident(), "ready")]
+    assert plain_tool.control is not None
+    assert not host.captions
+    if d.backend == "qt6":
+        point = window.geometry().center()
+    elif d.backend == "tk":
+        point = (window.winfo_rootx() + 340, window.winfo_rooty() + 40)
+    else:
+        point = window.frame().origin
+    host.tear_out(custom, point)
+    yield
+    assert not any(v.mount.tab is binding for v in host.views.values())
+    caption, = host.captions.values()
+    assert caption.floating.tab.id == custom and caption.window() != window
+    assert host.pending_drop is None
+    if d.backend == "qt6":
+        assert plain_tool.control.window() == caption.window()
+    elif d.backend == "tk":
+        assert plain_tool.control.winfo_toplevel() == caption.window()
+    else:
+        assert plain_tool.control.window() == caption.window()
+    assert binding.context is d.sessions[custom].context
+    d.update_appearance(zoom=1.15)
+    yield
+    assert list(host.captions.values()) == [caption]
+    d.update_appearance(zoom=1.0)
+    yield
+    yield from drag_back(caption, True)
+    yield
+    assert list(host.captions.values()) == [caption]
+    yield from drag_back(caption, False)
+    yield
+    assert not host.captions and not d.workbench.presentation.floating
+    assert d.sessions[custom] is binding and not binding.released
+    d.close(custom)
+    yield
     yield from close_gestures(d, window)
     yield from resize_sidebar(d, view("split"))
     check_panel(view("nord"))
@@ -601,7 +669,8 @@ def exercise(d):
     assert d.workbench.presentation.floating[0].tab.id == welcome.id
     assert view("welcome").is_child()
     check_panel(view("welcome"))
-    child = view("welcome")
+    child, = host.captions.values()
+    assert view("welcome").float_header is None
     check_caption(child.window())
     if sys.platform == "win32":
         handle = child.float_header
@@ -616,7 +685,7 @@ def exercise(d):
                 yield
                 assert handle.winfo_viewable()
                 assert handle.winfo_rooty() + handle.winfo_height() <= floating_window.winfo_rooty()
-                assert child.body.winfo_y() == 0
+                assert view("welcome").body.winfo_y() == 0
                 user = c.windll.user32
                 user.GetAncestor.restype = user.GetWindow.restype = c.c_void_p
                 popup = user.GetAncestor(c.c_void_p(handle.winfo_id()), 2)
@@ -635,7 +704,7 @@ def exercise(d):
                     yield
                     assert handle.isVisible()
                     assert handle.geometry().right() < floating_window.width() - 140
-                    assert handle.geometry().bottom() < child.scroll.y()
+                    assert handle.geometry().bottom() < child.widget.height()
     for theme in ("dark", "light"):
         click(theme)
         yield
@@ -664,12 +733,13 @@ def exercise(d):
                 assert not window.windowFlags() & Qt.ExpandedClientAreaHint
                 assert child.float_header.x() > 80
     floating = d.workbench.presentation.floating
-    yield from drag_back(view("welcome"), True)
+    yield from drag_back(child, True)
     yield
     assert d.workbench.presentation.floating == floating
-    yield from drag_back(view("welcome"), False)
+    yield from drag_back(child, False)
     yield
     assert not d.workbench.presentation.floating
+    assert not host.captions
     assert view("welcome").mount.tab is welcome and not view("welcome").is_child()
     check_panel(view("welcome"))
     click("settings")
@@ -822,6 +892,7 @@ def exercise(d):
     d.workbench.move(settings.id, region="side")
     yield
     assert d.workbench.presentation.docking_layout == layout
+    yield  # Allow the 280 ms layout transition to finish before checking bounds.
     check_panel(view("welcome"))
     # Move both tools alongside Settings, then repopulate the exposed pane.
     main = next(r for r in d.workbench.snapshot.regions if r.id == "main")
@@ -854,73 +925,13 @@ def native(backend):
 
     with TemporaryDirectory() as temp:
         launch(backend, Path(temp) / "desk.json")
-        exercise_reload(backend, Path(temp))
-
-
-def exercise_reload(backend, temp):
-    """Edit a private copy of the example plugin while the original desk runs."""
-    from contextlib import redirect_stderr
-    from io import StringIO
-    from unittest.mock import patch
-
-    from gryth_pyrolyze import _reload
-    from gryth_pyrolyze.cli import example
-    from gryth_pyrolyze.shell import Shell
-
-    desk = example(backend)
-    outline = sys.modules["outline"]
-    desk.edit("Field notes", "draft")
-    desk.update_appearance(theme="nord")
-    tab = next(t for t in desk.sessions.values() if t.tool_id == "example.outline.tree")
-    tab.read(desk.keys.SELECT_ITEM)("Sources")
-    plugin = temp / "outline.py"
-    original = Path(outline.__file__).read_text(encoding="utf8")
-    tick = Shell.tick
-    prepare = _reload._prepare
-    loaded = []
-
-    def capture(old):
-        new, root = prepare(old)
-        restored = next(t for t in new.sessions.values() if t.key == tab.key)
-        loaded.append((new, restored.title, restored.read(new.keys.SELECTION)))
-        return new, root
-
-    def press(shell):
-        tick(shell)
-        if loaded:
-            return
-        rail = next(v for v in shell.views.values() if v.kind == "rail")
-        plugin.write_text("def invalid(", encoding="utf8")
-        with redirect_stderr(StringIO()):
-            rail.invoke("reload")
-        assert "SyntaxError" in shell.reload_message and sys.modules["outline"] is outline
-        plugin.write_text(original.replace('"Outline",', '"New outline title",'), encoding="utf8")
-        button = rail.controls["reload"]
-        if backend == "qt6":
-            button.click()
-        elif backend == "appkit":
-            button.performClick_(None)
-        else:
-            button.invoke()
-
-    with (
-        patch.object(sys, "path", [str(temp), *sys.path]),
-        patch.object(Shell, "tick", press),
-        patch.object(_reload, "_prepare", capture),
-    ):
-        _reload.run_example(desk, seconds=2)
-    [(new, title, section)] = loaded
-    assert desk.closed and new.closed and not new.errors
-    assert (title, section) == ("New outline title", "Sources")
-    assert new.host.reload_message == "Reloaded · 1"
-    assert new.documents.get()["Field notes"] == "draft"
-    assert new.appearance.get().theme == "nord"
 
 
 def launch(backend, path):
-    from gryth_pyrolyze.cli import example
+    from desk_fixture import example
 
     d = example(backend, store=path)
+    d.window_size = (1080, 720)
     root = d.mount()
     advance = d.host.tick
     steps = exercise(d)

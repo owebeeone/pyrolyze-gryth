@@ -18,7 +18,7 @@ from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, TabBinding, Workbe
 from gryth import ID, Invocation, Keys, Plugin, ToolLink, frozen, payload
 
 from .appearance import Appearance
-from .binding import Binding, register
+from .binding import Binding, Delivery, register
 from .storage import Persistence
 
 
@@ -227,6 +227,8 @@ class Desktop(Persistence):
         self.permissions = frozenset(permissions)
         self.can_access = can_access
         self.document_id = None
+        self.delivery = Delivery()
+        self.window_size = None
         self.revision = self.serial = 0
         self.closed = self.stopping = self.debug = self.collapsed = False
         self.sidebar_width = 200
@@ -409,6 +411,7 @@ class Desktop(Persistence):
         if self.closed:
             return
         self.stopping = True
+        self.delivery.close()
         victims = list(self.sessions.values())
         for tab in victims:
             tab.retire()

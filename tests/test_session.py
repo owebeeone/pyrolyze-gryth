@@ -6,12 +6,13 @@ from grip_core import GripRegistry, Grok, create_atom_value_tap
 from gryth import Command, Keys, Plugin, ToolLink
 from gryth_pyrolyze import Desktop
 from gryth_pyrolyze.appearance import Appearance, permitted
-from gryth_pyrolyze.cli import example
+from desk_fixture import example
 
 
 def test_reopen_reset_and_drafts(tmp_path):
     path = tmp_path / "desk.json"
     d = example("tk", store=path)
+    d.window_size = (991, 622)
     d.update_appearance(
         theme="nord",
         zoom=1.3,
@@ -27,6 +28,7 @@ def test_reopen_reset_and_drafts(tmp_path):
     asyncio.run(d.shutdown())
     d = example("tk", store=path)
     try:
+        assert d.window_size == (991, 622)
         assert d.appearance.get().theme == "nord" and len(d.sessions) == 4
         assert d.appearance.get().animations == "slow"
         sink = next(t for t in d.sessions.values() if t.source)
@@ -174,3 +176,77 @@ def test_image_policy():
         "https://user@example.org",
     ):
         assert not permitted(url, allowed)
+
+
+def test_deliver_only_to_live_generation(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import get_ident
+
+    d = example("qt6", store=tmp_path / "desk.json")
+    events = []
+    tab = next(iter(d.sessions.values()))
+
+    def record(value):
+        events.append((get_ident(), value))
+
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            deliver = tab.ui_guard(record)
+            pool.submit(deliver, "ok").result()
+            assert not events
+            d.delivery.drain()
+            assert events == [(get_ident(), "ok")]
+            pool.submit(deliver, "late").result()
+            assert d.retarget(tab.id, {"document": "other"})
+            d.delivery.drain()
+            tab.ui_guard(record)("reset")
+            assert d.reset()
+            current = d.sessions[tab.id]
+            assert current is not tab
+            d.delivery.drain()
+            current.ui_guard(record)("closed")
+            d.close(current.id)
+            d.delivery.drain()
+            deliver = next(iter(d.sessions.values())).ui_guard(record)
+            deliver("stopping")
+    finally:
+        asyncio.run(d.shutdown())
+    deliver("disposed")
+    d.delivery.drain()
+    assert events == [(get_ident(), "ok")]
+
+
+@pytest.mark.parametrize("size", [None, [-1, 4], [True, 800], ["3", 800], [500], {}])
+def test_invalid_window_size_is_ignored(size):
+    d = Desktop(backend="tk")
+    try:
+        d.restore(dict(d.snapshot(), window_size=size))
+        assert d.window_size is None
+    finally:
+        asyncio.run(d.shutdown())
+
+
+def test_memory_desk_does_not_restore_size():
+    d = Desktop(backend="tk")
+    try:
+        d.restore(dict(d.snapshot(), window_size=[920, 600]))
+        assert d.window_size is None
+        assert "window_size" not in d.snapshot()
+    finally:
+        asyncio.run(d.shutdown())
+
+
+def test_no_delivery_while_disposed_presentation_is_held():
+    d = example("qt6")
+    tab = next(iter(d.sessions.values()))
+    end = d.workbench.hold_presentation(tab.id)
+    events = []
+    try:
+        tab.ui_guard(events.append)("late")
+        d.workbench.dispose()
+        assert not tab.released
+        d.delivery.drain()
+        assert not events
+    finally:
+        end()
+        asyncio.run(d.shutdown())

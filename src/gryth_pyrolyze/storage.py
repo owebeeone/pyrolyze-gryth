@@ -66,6 +66,8 @@ class Persistence:
             document=self.document_id,
             selected=[self.sessions[r.selected].key for r in a.regions if r.selected],
         )
+        if self.store and self.window_size:
+            result["window_size"] = self.window_size
         if not self.external:
             result["appearance"] = asdict(self.appearance.get())
         return result
@@ -150,6 +152,10 @@ class Persistence:
         previous.dispose()
         self.pending_floats = [ids[k] for k, (_, r) in entries.items() if r["floating"]]
         self.sidebar_width = width
+        size = data.get("window_size")
+        if (self.store and isinstance(size, (list, tuple)) and len(size) == 2
+                and all(type(value) is int and value > 0 for value in size)):
+            self.window_size = tuple(size)
         if not self.external:
             self.appearance.set(appearance)
 
@@ -210,6 +216,7 @@ class Persistence:
         # presentation (including any outstanding floating holds) to release.
         if not self.resetting or self.sessions or self.failed or self.stopping:
             return
+        self.window_size = None
         self.sidebar_width = 200
         self.debug = self.collapsed = False
         self.workbench = type(self.workbench)(

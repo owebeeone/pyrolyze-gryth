@@ -3,7 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "gryth-py"
+name = "pyrolyze-gryth"
+description = "GRIP plugin contracts and a portable PyRolyze desktop host"
+readme = "README.md"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = ["grip-core-py", "grip-pyrolyze", "pyrolyze", "Pillow>=11"]
@@ -13,9 +15,6 @@ qt6 = ["pyrolyze-qt6[desktop]"]
 tk = ["pyrolyze-tk[desktop]"]
 appkit = ["pyrolyze-appkit[desktop]; sys_platform == 'darwin'"]
 test = ["pytest"]
-
-[project.scripts]
-gryth = "gryth_pyrolyze.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gryth", "src/gryth_pyrolyze"]

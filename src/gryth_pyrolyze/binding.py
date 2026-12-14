@@ -2,14 +2,45 @@
 
 from __future__ import annotations
 
+from collections import deque
 from contextlib import ExitStack
 from dataclasses import dataclass
+from threading import Lock
 from typing import Any
 from uuid import uuid4
 
 from grip_core import create_atom_value_tap as atom
 
 from gryth import frozen, payload
+
+
+class Delivery:
+    """Only the native event loop drains this desk's queue."""
+
+    def __init__(self):
+        self.pending = deque()
+        self.lock = Lock()
+        self.closed = False
+
+    def post(self, callback):
+        with self.lock:
+            if not self.closed:
+                self.pending.append(callback)
+
+    def drain(self):
+        # Bound each turn so a stream of results cannot starve input.
+        for _ in range(64):
+            with self.lock:
+                if not self.pending:
+                    return
+                callback = self.pending.popleft()
+            callback()
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            pending, self.pending = self.pending, deque()
+        pending.clear()
 
 
 @dataclass(frozen=True)
@@ -19,6 +50,7 @@ class Seed:
     keys: Any
     guard: Any
     cleanup: Any
+    ui_guard: Any
 
 
 def register(stack, home, tap):
@@ -90,7 +122,7 @@ class Binding:
             )
         if self.tool:
             self.install_fields()
-            seed = Seed(self.id, self.params, k, self.guard, self.stack.callback)
+            seed = Seed(self.id, self.params, k, self.guard, self.stack.callback, self.ui_guard)
             provided = set(self.atoms) | set(self.fields)
             for tap in self.tool.tab_taps(seed):
                 if provided.intersection(tap.provides):
@@ -109,6 +141,27 @@ class Binding:
                 return self.desk.safe("write", self.tool_id, fn, *args, **kwargs)
 
         return guarded
+
+    def ui_guard(self, callback):
+        """Capture this route on the UI thread. The returned function may run anywhere."""
+        ticket = self.ticket()
+        desk = self.desk
+
+        def post(*args, **kwargs):
+            def deliver():
+                # Native unmount holds can outlive logical workbench disposal.
+                if (
+                    not desk.resetting
+                    and not self.released
+                    and desk.sessions.get(self.id) is self
+                    and any(tab.id == self.id for tab in desk.workbench.presentation.tabs)
+                    and self.accepts(ticket)
+                ):
+                    callback(*args, **kwargs)
+
+            desk.delivery.post(lambda: desk.safe("delivery", self.tool_id, deliver))
+
+        return post
 
     def ticket(self):
         return self.token, self.route, self.desk.revision

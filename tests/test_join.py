@@ -1,6 +1,6 @@
 import asyncio
 
-from gryth_pyrolyze.cli import example
+from desk_fixture import example
 
 
 def test_join_preserves_instances_and_focus(tmp_path):

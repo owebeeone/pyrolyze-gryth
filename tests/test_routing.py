@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from gryth import ToolLink
-from gryth_pyrolyze.cli import example
+from desk_fixture import example
 from gryth_pyrolyze.shell import Shell
 
 

@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "gryth-example-inspector"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["gryth-py"]
+dependencies = ["pyrolyze-gryth>=0.1.0,<0.2"]
 
 [project.entry-points."gryth.plugins"]
 inspector = "inspector:plugin"
