@@ -15,12 +15,9 @@ from gryth import ToolLink
 from .appearance import ANIMATIONS, THEMES, Wallpaper, download, landscape, swatch
 
 
-def settings_form(tab):
+def settings_form(tab, a, change, reset, read_only, reduced, image_status):
     d = tab.desk
-    k = tab.keys
-    a = tab.read(k.APPEARANCE)
-    change = tab.read(k.SET_APPEARANCE)
-    allowed = not d.read_only and bool(change)
+    allowed = not read_only and bool(change)
     result = [Item("display", "heading", "Display")]
     for key, label, val, step, low, high in (
         ("zoom", "Scale", a.zoom, 0.05, 0.7, 1.5),
@@ -59,7 +56,6 @@ def settings_form(tab):
                 ),
             ]
         )
-    reduced = d.reduced.get()
     speed_label = a.effective_speed(reduced).title()
     result.append(Item("animations", "heading", f"Animations · {speed_label}"))
     if reduced:
@@ -119,8 +115,8 @@ def settings_form(tab):
             ),
         ]
     )
-    if d.host.image_status:
-        result.append(Item("image-status", "hint", d.host.image_status))
+    if image_status:
+        result.append(Item("image-status", "hint", image_status))
     scope = (
         "This desk is in memory. Layout reset is unavailable."
         if not d.store
@@ -138,7 +134,7 @@ def settings_form(tab):
                 "reset",
                 "button",
                 "Reset layout",
-                tab.read(k.RESET_LAYOUT),
+                reset,
                 enabled=bool(d.store) and allowed,
             ),
         ]
@@ -150,8 +146,20 @@ class Mount:
     def __init__(self, shell, kind, tab=None, build=None):
         self.shell, self.kind, self.tab, self.build = shell, kind, tab, build
 
+        self.rows = []
+
+    def set_items(self, rows):
+        self.rows = rows
+        for surface in tuple(self.shell.views.values()):
+            if surface.mount is self:
+                surface.last = None
+                surface.refresh()
+
     def attach(self, widget):
-        surface = self.shell.module.Surface(widget, self)
+        factory = self.shell.module.Surface
+        if self.kind == "bar" and self.shell.menu_only:
+            factory = getattr(self.shell.module, "TitleMenu", factory)
+        surface = factory(widget, self)
         self.shell.views[id(widget)] = surface
         self.shell.desk.changed()
 
@@ -167,7 +175,7 @@ class Mount:
             return self.shell.rail()
         if self.tab.retired:
             return []
-        return self.build(self.tab)
+        return self.rows if self.build is None else self.build(self.tab)
 
     def floating_host(self):
         # Older providers attach the grip to a single panel instead.
@@ -224,7 +232,6 @@ class Shell:
         self.bar = Mount(self, "bar")
         self.sidebar = Mount(self, "rail")
         self._rail_transition: _RailTransition | None = None
-        self.image_status = ""
         self.image = None
         self.url = None
         self.image_version = 0
@@ -258,6 +265,8 @@ class Shell:
 
     @property
     def title(self):
+        if self.menu_only:
+            return self.desk.navigation.brand
         return f"{self.desk.navigation.brand} · {self.module.display_name}"
 
     def request_close(self):
@@ -326,6 +335,10 @@ class Shell:
         )
         self.desk.changed()
 
+    def appearance_ref(self):
+        from grip_pyrolyze import use_grip
+        return use_grip(self.desk.keys.APPEARANCE, self.desk.context)
+
     def menu_width(self):
         return self.rail_width()
 
@@ -357,7 +370,13 @@ class Shell:
         if board.join() is True and active:
             self.after_join = active
 
+    @property
+    def menu_only(self):
+        return self.desk.navigation.menu_only
+
     def toolbar(self):
+        if self.menu_only:
+            return [Item("menu", "primary", self.desk.navigation.brand, self.popup)]
         return [
             Item(
                 "menu",
@@ -426,6 +445,8 @@ class Shell:
             if d.navigation.navigation and not self.expanded()
             else self.launchers()
         )
+        if self.menu_only:
+            return actions
         actions = [i for i in actions if i.id != "gryth.settings"]
         actions.extend(
             [
@@ -618,7 +639,12 @@ class Shell:
         a = self.desk.appearance.get()
         if self.image is not None:
             return self.image
-        return landscape(a.palette.scheme) if a.themed else None
+        provider = self.desk.theme_wallpaper or landscape
+        return provider(a.palette.scheme) if a.themed else None
+
+    @property
+    def image_status(self):
+        return self.desk.image_status.get()
 
     def poll_image(self):
         url = self.desk.appearance.get().wallpaper
@@ -630,16 +656,16 @@ class Shell:
                 self.future.cancel()
             self.future = None
             self.due = monotonic() + 0.5 if url else 0
-            self.image_status = "Loading wallpaper…" if url else ""
+            self.desk.image_status.set("Loading wallpaper…" if url else "")
         if self.due and monotonic() >= self.due:
             self.due = 0
             self.future = self.pool.submit(download, url, self.desk.image_hosts)
         if self.future and self.future.done():
             try:
                 self.image = self.future.result()
-                self.image_status = ""
+                self.desk.image_status.set("")
             except Exception:
-                self.image_status = (
+                self.desk.image_status.set(
                     "Wallpaper unavailable. Check the URL and approved hosts."
                 )
             self.image_version += 1

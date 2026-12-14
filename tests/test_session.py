@@ -80,6 +80,39 @@ def test_animation_choices():
         a.change(animations="invalid")
 
 
+def assert_published(desk, key, expected):
+    from threading import Event
+
+    drip = desk.grok.query(key, desk.main)
+    ready = Event()
+    stop = drip.subscribe_priority(lambda value: ready.set() if value == expected else None)
+    try:
+        if drip.get() != expected:
+            ready.wait(2)
+        assert drip.get() == expected
+    finally:
+        stop()
+
+
+def test_preferences_publish_independent_values_and_resolved_motion():
+    d = Desktop()
+    try:
+        k = d.keys
+        d.reduced.set(True)
+        assert_published(d, k.RESOLVED_MOTION, Appearance(animations="off").motion)
+        assert d.update_appearance(theme="gyldan", animations="slow")
+        assert_published(d, k.THEME, "gyldan")
+        assert_published(d, k.PALETTE, Appearance(theme="gyldan").palette)
+        assert_published(d, k.RESOLVED_MOTION, Appearance(animations="slow").motion)
+        assert_published(d, k.APPEARANCE, d.appearance.get())
+        assert_published(d, k.FONT_SCALE, 10)
+        with pytest.raises(ValueError):
+            d.update_appearance(theme="light", font_scale=500)
+        assert_published(d, k.THEME, "gyldan")
+    finally:
+        asyncio.run(d.shutdown())
+
+
 def test_external_and_memory(tmp_path):
     grok = Grok(GripRegistry())
     keys = Keys(grok.get_registry())
@@ -90,6 +123,9 @@ def test_external_and_memory(tmp_path):
         d.store = tmp_path / "desk.json"
         assert d.reset() and "appearance" not in d.snapshot()
         assert tap.get().theme == "solar"
+        assert_published(d, keys.THEME, "solar")
+        tap.set(Appearance(theme="gyldan"))
+        assert_published(d, keys.THEME, "gyldan")
     finally:
         asyncio.run(d.shutdown())
         grok.close()

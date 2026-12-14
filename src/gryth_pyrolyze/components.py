@@ -4,22 +4,22 @@
 """Mount transformed plugin content using the tab's long-lived matching context."""
 
 from grip_pyrolyze import GRIP_CONTEXT_KEY, use_grip
-from pyrolyze.api import ComponentRef, app_context_override, pyrolyze, use_memo
+from pyrolyze.api import ComponentRef, app_context_override, pyrolyze, use_effect, use_memo
 from pyrolyze.magic_tabs import Arrangement, Workbench, WorkbenchView
 from pyrolyze.motion import MOTION_POLICY
 from pyrolyze.windows import WindowRoot
 
 from gryth import Plugin, Tool
 
-from .shell import Mount
+from .appearance import Appearance
+from .shell import Mount, settings_form
 
 
 @pyrolyze
 def app(desktop, surface: ComponentRef[[Workbench, Arrangement]]):
     board = use_grip(desktop.board_key)
-    appearance = use_grip(desktop.keys.APPEARANCE)
-    reduced = use_grip(desktop.reduced_key)
-    with app_context_override[MOTION_POLICY](appearance.resolved_motion(reduced)):
+    motion = use_grip(desktop.keys.RESOLVED_MOTION)
+    with app_context_override[MOTION_POLICY](motion):
         with WindowRoot():
             WorkbenchView(board, surface)
 
@@ -57,9 +57,30 @@ def missing_form(tab):
 
 @pyrolyze
 def settings(tab):
-    from .shell import settings_form
-
-    Panel(tab, settings_form)
+    keys = tab.keys
+    theme = use_grip(keys.THEME)
+    zoom = use_grip(keys.ZOOM)
+    font_scale = use_grip(keys.FONT_SCALE)
+    themed = use_grip(keys.THEMED)
+    wallpaper = use_grip(keys.WALLPAPER)
+    animations = use_grip(keys.ANIMATIONS)
+    reduced = use_grip(tab.desk.reduced_key)
+    read_only = use_grip(keys.READ_ONLY)
+    change = use_grip(keys.SET_APPEARANCE)
+    reset = use_grip(keys.RESET_LAYOUT)
+    image_status = use_grip(keys.IMAGE_STATUS)
+    notice = use_grip(tab.desk.notice_key)
+    appearance = Appearance(theme=theme, zoom=zoom, font_scale=font_scale,
+                            themed=themed, wallpaper=wallpaper, animations=animations)
+    owner = use_memo(lambda: Mount(tab.desk.host, "page", tab), deps=(tab,))
+    use_effect(
+        lambda: owner.set_items(settings_form(
+            tab, appearance, change, reset, read_only, reduced, image_status,
+        )),
+        deps=(owner, appearance, change, reset, read_only, reduced, image_status, notice),
+    )
+    view: ComponentRef[[object]] = tab.desk.host.module.panel
+    view(owner)
 
 
 @pyrolyze

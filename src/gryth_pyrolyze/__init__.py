@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
-from grip_core import GripRegistry, Grok
+from grip_core import GripRegistry, Grok, create_function_tap
 from grip_core import create_atom_value_tap as atom
 from grip_pyrolyze import install_grip_session
 from pyrolyze.desktop import DEFAULT_DESKTOP_BACKEND, load_desktop_backend
@@ -17,7 +17,7 @@ from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, TabBinding, Workbe
 
 from gryth import ID, Invocation, Keys, Plugin, ToolLink, frozen, payload
 
-from .appearance import Appearance
+from .appearance import THEMES, Appearance
 from .binding import Binding, Delivery, register
 from .storage import Persistence
 
@@ -28,6 +28,7 @@ class Navigation:
     content: Callable | None = None
     navigation: Callable | None = None
     allow_debug: bool = False
+    menu_only: bool = False
 
 
 @dataclass(eq=False)
@@ -212,6 +213,21 @@ class Board(Workbench):
         return result
 
 
+class _Preferences:
+    """Synchronous snapshot for persistence and native adapters. Only atoms store values."""
+
+    def __init__(self, atoms):
+        self.atoms = atoms
+
+    def get(self):
+        return Appearance(**{name: tap.get() for name, tap in self.atoms.items()})
+
+    def set(self, value):
+        for name, tap in self.atoms.items():
+            if tap.get() != getattr(value, name):
+                tap.set(getattr(value, name))
+
+
 class Desktop(Persistence):
     def __init__(
         self,
@@ -220,6 +236,8 @@ class Desktop(Persistence):
         backend=DEFAULT_DESKTOP_BACKEND,
         show_tab_chooser=False,
         navigation=None,
+        status_view=None,
+        theme_wallpaper=None,
         roles=None,
         layout=None,
         lazy_panes=None,
@@ -236,6 +254,8 @@ class Desktop(Persistence):
         self.backend = backend
         self.show_tab_chooser = show_tab_chooser
         self.navigation = navigation or Navigation()
+        self.status_view = status_view
+        self.theme_wallpaper = theme_wallpaper
         self.roles = {"browser": "main", "crew": "side", **(roles or {})}
         self.initial_layout = layout or PaneGroup(("main", "side"), weights=(3, 2))
         self.lazy_panes = dict(lazy_panes or {})
@@ -287,14 +307,35 @@ class Desktop(Persistence):
         self.mode = root(k.READ_ONLY, read_only)
         self.workspace = root(k.WORKSPACE_NAME, self.navigation.brand)
         self.windows = root(k.WINDOWS, ())
+        self.notice_key = k.key('STATUS_NOTICE')
+        self.notice = root(self.notice_key, None)
         self.documents = root(k.DOCUMENTS, frozen({}))
         self.current = root(k.DOCUMENT, None)
-        self.appearance = (
-            appearance if self.external else atom(k.APPEARANCE, initial=self.default_appearance)
-        )
-        if self.external and k.APPEARANCE not in appearance.provides:
-            raise ValueError("appearance provider must use this Grok's appearance grip")
-        register(self.stack, self.home, self.appearance)
+        self.image_status = root(k.IMAGE_STATUS, "")
+        fields = {name: getattr(k, name.upper()) for name in asdict(self.default_appearance)}
+
+        def derive(output, inputs, compute):
+            register(self.stack, self.home, create_function_tap(
+                provides=[output], home_param_grips=inputs,
+                compute=lambda args: {output: compute(*(args.get_home_param(i) for i in inputs))},
+            ))
+
+        if self.external:
+            if k.APPEARANCE not in appearance.provides:
+                raise ValueError("appearance provider must use this Grok's appearance grip")
+            self.appearance = register(self.stack, self.home, appearance)
+            for name, grip in fields.items():
+                derive(grip, [k.APPEARANCE], lambda a, name=name: getattr(a, name))
+        else:
+            self.appearance = _Preferences({
+                name: root(grip, getattr(self.default_appearance, name))
+                for name, grip in fields.items()
+            })
+            derive(k.APPEARANCE, list(fields.values()),
+                   lambda *values: Appearance(**dict(zip(fields, values))))
+        derive(k.PALETTE, [k.THEME], lambda theme: THEMES[theme])
+        derive(k.RESOLVED_MOTION, [k.ANIMATIONS, self.reduced_key],
+               lambda speed, reduced: Appearance(animations=speed).resolved_motion(reduced))
         for grip, fn in (
             (k.OPEN_TOOL, self.open),
             (k.OPEN_WIRED, self.open_wired),
@@ -322,6 +363,8 @@ class Desktop(Persistence):
     def error(self, kind, identity):
         self.errors.append((kind, identity))
         del self.errors[:-30]
+        if not self.stopping:
+            self.notice.set((self.serial, kind, identity))
         self.changed()
 
     def safe(self, kind, identity, fn, *args, **kwargs):
