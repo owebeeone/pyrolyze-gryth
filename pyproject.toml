@@ -12,8 +12,8 @@ dependencies = ["grip-core-py>=0.1.1,<0.2", "grip-pyrolyze>=0.1.2,<0.2", "pyroly
 
 [project.optional-dependencies]
 qt6 = ["pyrolyze-qt6[desktop]>=0.1.4,<0.2"]
-tk = ["pyrolyze-tk[desktop]>=0.1.3,<0.2"]
-appkit = ["pyrolyze-appkit[desktop]>=0.1.1,<0.2; sys_platform == 'darwin'"]
+tk = ["pyrolyze-tk[desktop]>=0.1.4,<0.2"]
+appkit = ["pyrolyze-appkit[desktop]>=0.1.2,<0.2; sys_platform == 'darwin'"]
 test = ["pytest"]
 
 [tool.hatch.build.targets.wheel]

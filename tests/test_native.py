@@ -200,6 +200,9 @@ def drag_back(view, cancel):
             window.geometry(f"+{x + area.winfo_width() // 2 - 145}+{y + area.winfo_height() // 2 - 115}")
             window.attributes("-alpha", 0.8)
             window.lift()
+        elif window.tk.call("tk", "windowingsystem") == "x11":
+            # X11 rejects a dock if the source obscures any marker stroke.
+            window.geometry(f"+{x + area.winfo_width() + 10}+{y}")
         else:
             window.geometry(f"+{x + area.winfo_width() - 25}+{y}")
         yield
