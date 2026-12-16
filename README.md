@@ -1,13 +1,19 @@
 # Gryth for PyRolyze
 
-A portable, single-desk plugin host for PyRolyze desktop providers. The current providers are Qt 6, Tk and AppKit. Gryth is in development and has no public release yet. See the [design](dev-docs/PyRolyzeGrythDesign.md) for the contract and references.
+A portable, single-desk plugin host for PyRolyze desktop providers. The current providers are Qt 6, Tk and AppKit. Install the library with the desktop extra for your application. See the [design](https://github.com/owebeeone/pyrolyze-gryth/blob/main/dev-docs/PyRolyzeGrythDesign.md) for the contract and references.
+
+## Documentation
+
+- [User guide](https://github.com/owebeeone/pyrolyze-gryth/blob/main/docs/user-guide.md) — arrange panes, float and dock tools, follow selections and change Settings.
+- [Plugin contract and discovery protocol](https://github.com/owebeeone/pyrolyze-gryth/blob/main/docs/plugins.md) — package a factory, approve installed plugins and connect tools.
+- [Application guide](https://github.com/owebeeone/pyrolyze-gryth/blob/main/docs/applications.md) — choose providers, compose a desk and manage its lifetime.
 
 ## Install the library
 
-Use Python 3.12+ and matching development wheels for GRIP, grip-pyrolyze, PyRolyze and the desktop backend. From this checkout install one of `.[qt6]`, `.[tk]` or `.[appkit]` (macOS). Tk needs Python with Tcl/Tk.
+Use Python 3.12+ and matching releases for GRIP, grip-pyrolyze, PyRolyze and the desktop backend. Install one of `pyrolyze-gryth[qt6]`, `pyrolyze-gryth[tk]` or `pyrolyze-gryth[appkit]` (macOS). Tk needs Python with Tcl/Tk.
 
 ```sh
-python -m pip install ".[qt6]"
+python -m pip install "pyrolyze-gryth[qt6]"
 ```
 
 The distribution is `pyrolyze-gryth`. Its imports are `gryth` and `gryth_pyrolyze`. Welcome, Settings and Help are included. The separate `grip-py-demo` project owns the launcher, sample composition and reload driver. For the example below install Outline separately with `python -m pip install ./examples/outline`. Inspector installs independently from `./examples/inspector`.
@@ -39,7 +45,7 @@ finally:
     asyncio.run(desk.shutdown())
 ```
 
-The [Outline](examples/outline/outline/_plugin.py) and [Inspector](examples/inspector/inspector/_plugin.py) distributions can also be added explicitly. Plugins execute trusted in-process Python. Discovery reads metadata only. Each desk owns a reactive registry, with an optional caller-supplied Grok. Keep the GUI loop pumping during asynchronous plugin removal so holds can drain. Close the native root before awaiting final shutdown. The caller closes any caller-owned Grok.
+The [Outline](https://github.com/owebeeone/pyrolyze-gryth/blob/main/examples/outline/outline/_plugin.py) and [Inspector](https://github.com/owebeeone/pyrolyze-gryth/blob/main/examples/inspector/inspector/_plugin.py) distributions can also be added explicitly. Plugins execute trusted in-process Python. Discovery reads metadata only. Each desk owns a reactive registry, with an optional caller-supplied Grok. Keep the GUI loop pumping during asynchronous plugin removal so holds can drain. Close the native root before awaiting final shutdown. The caller closes any caller-owned Grok.
 
 Use `all_views(component)` to register one transformed component for every provider. An explicit entry for a provider takes priority over the portable `"*"` fallback. `Panel` binds application actions and data to reusable panel descriptions. The desktop provider reconciles keyed native controls on a GUI timer. Plugin-specific components may consume GRIP directly inside the tab context. Keep view state in per-binding taps and document producers outside the binding. Use guarded setters for synchronous writes and `ui_guard` for asynchronous delivery. Use the RETARGET handle for link field changes. Persist JSON-safe identifiers and options only.
 
