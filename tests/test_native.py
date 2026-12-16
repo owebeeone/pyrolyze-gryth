@@ -467,6 +467,15 @@ def exercise(d):
             strips = [pane.notebook for pane in host.docking._panes.values()]
         assert len(strips) == len(d.workbench.presentation.regions)
         for strip in strips:
+            appearance = d.appearance.get()
+            expected = 13 * appearance.zoom * appearance.font_scale / 10
+            if d.backend == "appkit":
+                assert strip.superview().font().pointSize() == pytest.approx(max(7, expected))
+            elif d.backend == "qt6":
+                assert strip.font().pixelSize() == max(7, round(expected))
+            else:
+                font = view("menu").style.lookup(str(strip.cget("style")) + ".Tab", "font")
+                assert int(strip.tk.splitlist(font)[1]) == -max(7, round(expected))
             colors = strip._magic_tabs_colors
             assert colors["selected"] == palette.accent
             assert colors["selected_text"] == palette.on_accent
@@ -479,6 +488,18 @@ def exercise(d):
                 tab_style = notebook_style + ".Tab"
                 assert style.lookup(tab_style, "foreground", ("selected",)) == palette.on_accent
                 assert style.lookup(tab_style, "foreground", ()) == palette.text
+
+    def tab_metrics():
+        if d.backend == "qt6":
+            bar = host.docking._panes["main"].tabBar()
+            return bar.font().pixelSize(), bar.tabRect(bar.currentIndex()).height()
+        if d.backend == "tk":
+            book = host.docking._panes["main"].notebook
+            font = view("menu").style.lookup(str(book.cget("style")) + ".Tab", "font")
+            pixels = int(book.tk.call("font", "metrics", font or "TkDefaultFont", "-linespace"))
+            return pixels, book.nametowidget(book.select()).winfo_y()
+        strip = host.docking._strips["main"][0]
+        return strip.font().pointSize(), strip.frame().size.height
 
     def check_caption(w):
         palette = d.appearance.get().palette
@@ -787,10 +808,17 @@ def exercise(d):
     click("gyldan")
     yield
     check_appearance()
+    active = d.workbench.presentation.active
+    initial = tab_metrics()
     click("zoom+")
     yield
+    larger = tab_metrics()
+    assert larger[0] > initial[0] and larger[1] >= initial[1], (initial, larger)
     click("font_scale-")
     yield
+    smaller = tab_metrics()
+    assert smaller[0] < larger[0] and smaller[1] <= larger[1], (larger, smaller)
+    assert d.workbench.presentation.active == active
     click("themed")
     yield
     a = d.appearance.get()
@@ -800,6 +828,7 @@ def exercise(d):
     change(zoom=1.5, font_scale=15, theme="dark")
     yield
     check_appearance()
+    assert tab_metrics()[1] > larger[1]
     if d.backend == "tk":
         surface = view("zoom+")
         bar = surface.scroll

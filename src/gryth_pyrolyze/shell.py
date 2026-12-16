@@ -229,6 +229,7 @@ class Shell:
         self.backdrop = Wallpaper()
         self.docking = None
         self.strip_theme = None
+        self.strip_scale = None
         self.bar = Mount(self, "bar")
         self.sidebar = Mount(self, "rail")
         self._rail_transition: _RailTransition | None = None
@@ -628,6 +629,7 @@ class Shell:
     def bind_tabs(self, docking):
         self.docking = docking
         self.strip_theme = None
+        self.strip_scale = None
 
         def unbind():
             if self.docking is docking:
@@ -717,7 +719,15 @@ class Shell:
             d.windows.set(tuple(windows))
             d.changed()
         self.poll_image()
-        palette = d.appearance.get().palette
+        appearance = d.appearance.get()
+        # Keep standalone and palette-only adapters compatible. Providers own
+        # native font units, strip layout and pointer targets.
+        scale = appearance.zoom, appearance.font_scale / 10
+        if self.strip_scale != scale:
+            if hasattr(self.docking, "set_tab_scale"):
+                self.docking.set_tab_scale(*scale)
+            self.strip_scale = scale
+        palette = appearance.palette
         if self.strip_theme != palette:
             # Older installed adapters keep their original tab colours.
             if hasattr(self.docking, "set_tab_colors"):
