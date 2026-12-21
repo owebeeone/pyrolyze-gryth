@@ -78,3 +78,50 @@ Keep durable data in application storage. Keep a tool's transient state in its b
 4. Close the native root before awaiting shutdown. If the application supplied a Grok, the application must close it after the desk releases its resources.
 
 For a release check, launch from an installed wheel in a fresh environment. Exercise the [user walkthrough](user-guide.md), restart with a saved desk, and check that changing the title or floating a view preserves its selection.
+
+## Use a vertical scrollbar in a plugin
+
+Gryth panels, including Settings, keep the native scroll area's own range and
+events. For a custom viewport, mount a vertical Qt QScrollBar, Tk ttk.Scrollbar
+or AppKit NSScroller and retain a Gryth Scrollbar for its lifetime.
+
+```python
+from gryth_pyrolyze.scrollbar import Scrollbar
+
+bar = Scrollbar(tab.desk.backend, control, tab.read(tab.keys.PALETTE), scroll_to)
+bar.update(offset=20, visible=40, total=100)
+```
+
+The callback receives an absolute integer offset. Call `update` after the
+viewport changes, using the same units for all three values. Updates clamp
+the range and do not call back. Pass new GRIP palettes to `bar.style(palette)`
+and call `bar.close()` before destroying the control. The binding owns the
+control's scroll command. For a native scroll area, use `Scrollbar.panel`
+instead, which leaves the native event and range bindings intact.
+
+## Register plugin theme colors
+
+Declare a namespaced color on the plugin with one RGB default per Gryth theme.
+
+```python
+from gryth import Plugin, ThemeColor
+
+def plugin(keys):
+    return Plugin(keys.plugin("example.editor"), theme_colors={
+        "example.editor.paper": ThemeColor("Editor paper", {
+            "light": "#ffffff", "dark": "#17191e",
+            "gyldan": "#090e15", "solar": "#fff8e5",
+        }),
+    })
+```
+
+Read `use_grip(tab.keys.THEME_COLORS)["example.editor.paper"]` in the plugin
+view. Gryth resolves the active theme, registered defaults and overrides.
+The Settings panel lists the active plugins' colors under **Plugin colors**.
+Enter a six-digit hex value and choose **Apply**. **Reset** restores that
+color for the current theme. Other themes retain their own overrides.
+
+A host can call `desk.set_theme_color("example.editor.paper", "#f5f0e9")`
+or pass `None` to reset. Supply `theme="solar"` to edit a specific theme.
+Read-only desks reject edits. Saved desks include overrides with appearance
+preferences. External appearance providers own their persistence.

@@ -4,7 +4,7 @@
 """Mount transformed plugin content using the tab's long-lived matching context."""
 
 from grip_pyrolyze import GRIP_CONTEXT_KEY, use_grip
-from pyrolyze.api import ComponentRef, app_context_override, pyrolyze, use_effect, use_memo
+from pyrolyze.api import ComponentRef, app_context_override, pyrolyze, use_effect, use_memo, use_state
 from pyrolyze.magic_tabs import Arrangement, Workbench, WorkbenchView
 from pyrolyze.motion import MOTION_POLICY
 from pyrolyze.windows import WindowRoot
@@ -59,6 +59,9 @@ def missing_form(tab):
 def settings(tab):
     keys = tab.keys
     theme = use_grip(keys.THEME)
+    registry = use_grip(keys.REGISTRY)
+    overrides = use_grip(keys.COLOR_OVERRIDES)
+    drafts, edit = use_state({})
     zoom = use_grip(keys.ZOOM)
     font_scale = use_grip(keys.FONT_SCALE)
     themed = use_grip(keys.THEMED)
@@ -71,13 +74,14 @@ def settings(tab):
     image_status = use_grip(keys.IMAGE_STATUS)
     notice = use_grip(tab.desk.notice_key)
     appearance = Appearance(theme=theme, zoom=zoom, font_scale=font_scale,
-                            themed=themed, wallpaper=wallpaper, animations=animations)
+                            themed=themed, wallpaper=wallpaper, animations=animations,
+                            color_overrides=overrides)
     owner = use_memo(lambda: Mount(tab.desk.host, "page", tab), deps=(tab,))
     use_effect(
         lambda: owner.set_items(settings_form(
-            tab, appearance, change, reset, read_only, reduced, image_status,
+            tab, appearance, change, reset, read_only, reduced, image_status, registry, drafts, edit,
         )),
-        deps=(owner, appearance, change, reset, read_only, reduced, image_status, notice),
+        deps=(owner, appearance, change, reset, read_only, reduced, image_status, notice, registry, drafts),
     )
     view: ComponentRef[[object]] = tab.desk.host.module.panel
     view(owner)

@@ -286,3 +286,59 @@ def test_no_delivery_while_disposed_presentation_is_held():
     finally:
         end()
         asyncio.run(d.shutdown())
+
+
+def test_plugin_colors_round_trip_and_retirement(tmp_path):
+    from gryth import ThemeColor
+
+    name = "example.editor.paper"
+    defaults = dict(light="#ffffff", dark="#181818", gyldan="#091020", solar="#ffefdf")
+
+    def plugin(keys):
+        return Plugin(keys.plugin("example.editor"), theme_colors={name: ThemeColor("Paper", defaults)})
+
+    path = tmp_path / "desk.json"
+    d = example("tk", store=path)
+    try:
+        d.add(plugin)
+        assert_published(d, d.keys.THEME_COLORS, {name: "#ffffff"})
+        with pytest.raises(ValueError):
+            d.set_theme_color(name, "#12")
+        assert d.set_theme_color(name, "#BBee00")
+        assert d.set_theme_color(name, "#121212", theme="dark")
+        assert_published(d, d.keys.THEME_COLORS, {name: "#bbee00"})
+        assert d.save()
+    finally:
+        asyncio.run(d.shutdown())
+    d = example("tk", store=path)
+    try:
+        assert_published(d, d.keys.THEME_COLORS, {})
+        reg = d.add(plugin)
+        assert_published(d, d.keys.THEME_COLORS, {name: "#bbee00"})
+        d.update_appearance(theme="dark")
+        assert_published(d, d.keys.THEME_COLORS, {name: "#121212"})
+        d.mode.set(True)
+        assert not d.set_theme_color(name, None)
+        d.mode.set(False)
+        assert d.set_theme_color(name, None)
+        assert_published(d, d.keys.THEME_COLORS, {name: "#181818"})
+        assert asyncio.run(d.remove(reg))
+        assert_published(d, d.keys.THEME_COLORS, {})
+    finally:
+        asyncio.run(d.shutdown())
+
+
+def test_plugin_colors_require_namespaced_rgb_defaults():
+    from gryth import ThemeColor
+
+    d = Desktop()
+    try:
+        defaults = dict(light="#ffffff", dark="#181818", gyldan="#091020", solar="#ffefdf")
+        for name, colors in (("other.tool.paper", defaults), ("example.editor.paper", {}),
+                             ("example.editor.paper", dict(defaults, solar="bad"))):
+            with pytest.raises(ValueError, match="Invalid theme color"):
+                d.add(lambda k: Plugin(k.plugin("example.editor"),
+                                      theme_colors={name: ThemeColor("Paper", colors)}))
+        assert not d.plugins
+    finally:
+        asyncio.run(d.shutdown())

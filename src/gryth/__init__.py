@@ -98,16 +98,29 @@ class Command:
 
 
 @dataclass(frozen=True)
+class ThemeColor:
+    """Plugin-owned RGB defaults indexed by desktop theme ID."""
+
+    label: str
+    defaults: Mapping[str, str]
+
+    def __post_init__(self):
+        object.__setattr__(self, "defaults", frozen(self.defaults))
+
+
+@dataclass(frozen=True)
 class Plugin:
     key: Grip
     api_version: int = 2
     tools: Mapping[str, Tool] = field(default_factory=dict)
     commands: Mapping[str, Command] = field(default_factory=dict)
     root_taps: Callable = lambda keys: ()
+    theme_colors: Mapping[str, ThemeColor] = field(default_factory=dict)
 
     def __post_init__(self):
         object.__setattr__(self, "tools", frozen(self.tools))
         object.__setattr__(self, "commands", frozen(self.commands))
+        object.__setattr__(self, "theme_colors", frozen(self.theme_colors))
 
 
 class Keys:
@@ -143,6 +156,8 @@ class Keys:
             "THEMED",
             "WALLPAPER",
             "PALETTE",
+            "THEME_COLORS",
+            "COLOR_OVERRIDES",
             "RESOLVED_MOTION",
             "IMAGE_STATUS",
             "SET_APPEARANCE",

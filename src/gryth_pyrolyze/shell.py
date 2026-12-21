@@ -12,10 +12,37 @@ from pyrolyze.motion import LayoutMotion
 
 from gryth import ToolLink
 
-from .appearance import ANIMATIONS, THEMES, Wallpaper, download, landscape, swatch
+from .appearance import ANIMATIONS, THEMES, Wallpaper, download, landscape, swatch, valid_color
+from .scrollbar import Scrollbar
 
 
-def settings_form(tab, a, change, reset, read_only, reduced, image_status):
+def color_items(desk, appearance, registry, drafts, edit, allowed):
+    theme = appearance.theme
+    overrides = {name: value for key, name, value in appearance.color_overrides if key == theme}
+    for plugin in registry.values():
+        for name, spec in plugin.theme_colors.items():
+            key = (theme, name)
+            current = overrides.get(name, spec.defaults[theme])
+            text = drafts.get(key, current)
+            valid = valid_color(text.strip())
+            row = "color-" + name
+
+            def commit(value, key=key):
+                if desk.set_theme_color(key[1], value, theme=key[0]):
+                    edit({k: v for k, v in drafts.items() if k != key})
+
+            yield Item(row + ":label", "label", spec.label)
+            yield Item(row, "input", "#RRGGBB",
+                       lambda value, key=key: edit({**drafts, key: value}), text, allowed)
+            if not valid:
+                yield Item(row + ":hint", "hint", "Enter a six-digit color such as #204060.")
+            yield Item(row + ":apply", "button", "Apply", partial(commit, text.strip()),
+                       enabled=allowed and valid and text != current, row=row + ":actions")
+            yield Item(row + ":reset", "button", "Reset", partial(commit, None),
+                       enabled=allowed and (name in overrides or key in drafts), row=row + ":actions")
+
+
+def settings_form(tab, a, change, reset, read_only, reduced, image_status, registry, drafts, edit):
     d = tab.desk
     allowed = not read_only and bool(change)
     result = [Item("display", "heading", "Display")]
@@ -90,6 +117,10 @@ def settings_form(tab, a, change, reset, read_only, reduced, image_status):
                 image=swatch(t, a.zoom),
             )
         )
+    colors = list(color_items(d, a, registry, drafts, edit, allowed))
+    if colors:
+        result.append(Item("plugin-colors", "heading", "Plugin colors · " + a.palette.label))
+        result.extend(colors)
     url_hint = "One wide image across the desk. A custom HTTPS image overrides the theme wallpaper."
     if not d.image_hosts:
         url_hint += "  Custom images require an approved host."
@@ -153,7 +184,13 @@ class Mount:
         for surface in tuple(self.shell.views.values()):
             if surface.mount is self:
                 surface.last = None
-                surface.refresh()
+                self.refresh(surface)
+
+    def refresh(self, surface):
+        previous = surface.last
+        surface.refresh()
+        if self.kind != "bar" and surface.last != previous and hasattr(surface, "scroll"):
+            Scrollbar.panel(self.shell.desk.backend, surface.scroll, self.shell.appearance.palette)
 
     def attach(self, widget):
         factory = self.shell.module.Surface
@@ -771,7 +808,7 @@ class Shell:
             if transition and v.kind == "bar":
                 # The toolbar and rail share a width even before native layout catches up.
                 v.last = None
-            v.refresh()
+            v.mount.refresh(v)
         self.backdrop.refresh(self.wallpaper(), a.regions)
         if self.after_join:
             tab = self.after_join

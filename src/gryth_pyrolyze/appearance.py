@@ -1,11 +1,13 @@
 """Desktop appearance, separate from individual Settings tool lifetimes."""
 
+import re
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from io import BytesIO
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from gryth import ID, ThemeColor, frozen
 from PIL import Image, ImageDraw, ImageOps
 from pyrolyze.motion import BackgroundMotion, ButtonMotion, LayoutMotion, Mode, MotionPolicy
 
@@ -96,6 +98,44 @@ ANIMATIONS = {
 }
 
 
+def valid_color(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"#[0-9a-fA-F]{6}", value))
+
+
+def validate_colors(plugin):
+    for name, spec in plugin.theme_colors.items():
+        if not (isinstance(name, str) and ID.fullmatch(name)
+                and name.startswith(plugin.key.name + ".")
+                and isinstance(spec, ThemeColor) and isinstance(spec.label, str)
+                and spec.label.strip() and spec.defaults.keys() == THEMES.keys()
+                and all(valid_color(value) for value in spec.defaults.values())):
+            raise ValueError(f"Invalid theme color {name!r}")
+
+
+def resolve_colors(registry, theme, overrides):
+    values = {name: spec.defaults[theme] for plugin in registry.values()
+              for name, spec in plugin.theme_colors.items()}
+    for key, name, value in overrides:
+        if key == theme and name in values:
+            values[name] = value
+    return frozen(values)
+
+
+def normalize_overrides(rows):
+    colors = {}
+    if not isinstance(rows, (list, tuple)):
+        raise ValueError("Invalid theme overrides")
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) != 3:
+            raise ValueError("Invalid theme override")
+        theme, name, value = row
+        if not (isinstance(theme, str) and theme in THEMES and isinstance(name, str)
+                and ID.fullmatch(name) and valid_color(value)):
+            raise ValueError("Invalid theme override")
+        colors[theme, name] = value.lower()
+    return tuple((key, name, value) for (key, name), value in sorted(colors.items()))
+
+
 @dataclass(frozen=True)
 class Appearance:
     theme: str = "light"
@@ -104,6 +144,7 @@ class Appearance:
     themed: bool = True
     wallpaper: str = ""
     animations: str = "system"
+    color_overrides: tuple[tuple[str, str, str], ...] = ()
 
     def effective_speed(self, reduced: bool) -> str:
         if self.animations == "system":
@@ -122,6 +163,8 @@ class Appearance:
         return THEMES[self.theme]
 
     def change(self, **changes):
+        if "color_overrides" in changes:
+            changes["color_overrides"] = normalize_overrides(changes["color_overrides"])
         v = replace(self, **changes)
         if (
             v.theme not in THEMES

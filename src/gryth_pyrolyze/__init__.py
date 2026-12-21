@@ -17,7 +17,7 @@ from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, TabBinding, Workbe
 
 from gryth import ID, Invocation, Keys, Plugin, ToolLink, frozen, payload
 
-from .appearance import THEMES, Appearance
+from .appearance import THEMES, Appearance, resolve_colors, validate_colors
 from .binding import Binding, Delivery, register
 from .storage import Persistence
 
@@ -333,6 +333,7 @@ class Desktop(Persistence):
             })
             derive(k.APPEARANCE, list(fields.values()),
                    lambda *values: Appearance(**dict(zip(fields, values))))
+        derive(k.THEME_COLORS, [k.REGISTRY, k.THEME, k.COLOR_OVERRIDES], resolve_colors)
         derive(k.PALETTE, [k.THEME], lambda theme: THEMES[theme])
         derive(k.RESOLVED_MOTION, [k.ANIMATIONS, self.reduced_key],
                lambda speed, reduced: Appearance(animations=speed).resolved_motion(reduced))
@@ -393,9 +394,11 @@ class Desktop(Persistence):
             or plugin.key is not self.keys.plugin(plugin.key.name)
         ):
             raise ValueError("invalid or duplicate plugin")
+        validate_colors(plugin)
         for collection, defs in (
             ("tools", plugin.tools),
             ("commands", plugin.commands),
+            ("theme_colors", plugin.theme_colors),
         ):
             # A retiring owner still supplies dependencies to mounted bindings.
             catalogue = {
@@ -408,7 +411,7 @@ class Desktop(Persistence):
                     owner = next(
                         reg.plugin.key.name
                         for reg in self.plugins.values()
-                        if name in reg.plugin.tools or name in reg.plugin.commands
+                        if name in getattr(reg.plugin, collection)
                     )
                     raise ValueError(
                         f"{name} collides between {owner} and {plugin.key.name}"
@@ -523,6 +526,19 @@ class Desktop(Persistence):
         self.documents.set(frozen({**self.documents.get(), doc: text}))
         self.changed()
         return True
+
+    def set_theme_color(self, name, value, *, theme=None):
+        """Override one registered color. None restores the plugin default."""
+        if self.stopping or self.read_only:
+            return False
+        current = self.appearance.get()
+        key = current.theme if theme is None else theme
+        if key not in THEMES or not any(name in p.theme_colors for p in self.registry.get().values()):
+            raise ValueError("Unknown theme or color")
+        rows = [row for row in current.color_overrides if row[:2] != (key, name)]
+        if value is not None:
+            rows.append((key, name, value))
+        return self.update_appearance(color_overrides=rows)
 
     def update_appearance(self, **changes):
         if self.stopping or self.read_only:
