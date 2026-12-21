@@ -24,7 +24,7 @@ If you have the separate Grip Py Demo application with its Gryth examples instal
 | Dock it again | Drag **Drag to dock** from the title bar or strip below it. Drop on a tab strip or the centre of a pane to join it. Drop at an edge to split. Escape cancels. On Windows the floating window can disappear temporarily during the drag so you can see the target. |
 | Close one view | Use the tab's ×, Control+W on Windows or Linux, or Command+W on macOS. Closing a floating window closes its tab. Dock it first if you want to keep it. |
 
-If the × is hidden on a narrow tab, use the shortcut or **Close tab** in the demo sidebar. Opening a tool again can create another copy. Use the **Windows** list where available to find an existing one.
+If the × is hidden on a narrow tab, use the shortcut or **Close tab** in the demo sidebar. Opening a tool again can create another copy. Choose an existing view in **Windows** to select its tab or bring its floating window forward. The window stays where you put it. Choose **Dock** to return it to its home pane.
 
 ## Change the display
 

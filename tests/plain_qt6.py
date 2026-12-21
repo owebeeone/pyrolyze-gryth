@@ -8,4 +8,4 @@ from plain_tool import mounted
 
 @pyrolyze
 def native(tab):
-    UI.CQWidget(on_mount=mounted)
+    UI.CQLineEdit(on_mount=mounted)

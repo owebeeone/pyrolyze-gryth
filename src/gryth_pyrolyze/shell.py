@@ -245,6 +245,7 @@ class Shell:
         self.last_state = None
         self.after_join = None
         self.pending_drop = None
+        self.pending_focus = None
         self.modal = False
         self.reload = None
         self.reload_message = ""
@@ -354,7 +355,7 @@ class Shell:
         active = work.presentation.active
         if active is not None:
             if any(f.tab.id == active for f in work.presentation.floating):
-                self.desk.reveal(active)
+                self.desk.dock(active)
             else:
                 work.detach(active)
 
@@ -478,7 +479,7 @@ class Shell:
                 f"window-{t.id}",
                 "choice",
                 f"{t.title}  ·  {t.id}",
-                partial(d.reveal, t.id),
+                partial(d.focus, t.id),
                 t.id == d.workbench.presentation.active,
             )
             for t in d.sessions.values()
@@ -603,6 +604,33 @@ class Shell:
 
     def attach_caption(self, floating, widget):
         self.captions[id(widget)] = self.module.Caption(widget, self, floating)
+
+    def request_focus(self, tab, floating):
+        # Wait for popup dismissal and native page selection. A second request
+        # supersedes the first even if neither changed the model revision.
+        self.pending_focus = (tab, floating, monotonic() + 1)
+
+    def _deliver_focus(self, state):
+        if self.pending_focus is None or self.modal:
+            return
+        tab, floating, deadline = self.pending_focus
+        if (state.active != tab.id or self.desk.sessions.get(tab.id) is not tab
+                or self.desk._floating_host(tab.id) is not floating
+                or monotonic() > deadline):
+            self.pending_focus = None
+            return
+        caption = region = None
+        if floating is not None:
+            caption = next((c for c in self.captions.values() if c.floating is floating), None)
+            if caption is None or not caption.window():
+                return
+        else:
+            region = next((r.id for r in state.regions if r.selected == tab.id), None)
+            if region is None or self.docking is None:
+                return
+        focus = getattr(self.module, "focus_tab", None)
+        if focus is None or focus(self.docking, tab.id, region, caption):
+            self.pending_focus = None
 
     def detach_caption(self, widget):
         caption = self.captions.pop(id(widget), None)
@@ -779,6 +807,7 @@ class Shell:
                 if v.kind == "bar":
                     v.focus()
             self.focus_menu = False
+        self._deliver_focus(a)
         signature = (
             d.workbench.snapshot.revision,
             d.window_size,

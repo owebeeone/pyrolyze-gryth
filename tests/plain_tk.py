@@ -8,4 +8,4 @@ from plain_tool import mounted
 
 @pyrolyze
 def native(tab):
-    UI.CFrame(on_mount=mounted)
+    UI.CTtkEntry(on_mount=mounted)

@@ -671,6 +671,52 @@ def exercise(d):
     caption, = host.captions.values()
     assert caption.floating.tab.id == custom and caption.window() != window
     original = caption.window()
+    control = plain_tool.control
+
+    geometry = original.frame if d.backend == "appkit" else original.geometry
+
+    def has_focus(w, field):
+        if d.backend == "qt6":
+            return w.isActiveWindow() and field.hasFocus()
+        if d.backend == "tk":
+            return w.focus_get() is field
+        editor = field.currentEditor()
+        return w.isKeyWindow() and editor is not None and editor == w.firstResponder()
+
+    # The rail and menu use the same Windows actions. Returning to the main
+    # window alone doesn't change the logical active tab.
+    bounds = geometry()
+    for attempt in range(2):
+        # Tk treats a transient window as part of its owner and forbids
+        # iconifying it independently.
+        if attempt and d.backend != "tk":
+            if d.backend == "qt6":
+                original.showMinimized()
+                minimized = original.isMinimized
+            else:
+                original.miniaturize_(None)
+                minimized = original.isMiniaturized
+            yield
+            yield
+            assert minimized()
+        if d.backend == "qt6":
+            window.activateWindow()
+        elif d.backend == "tk":
+            window.focus_force()
+        else:
+            window.makeKeyAndOrderFront_(None)
+        view("menu").focus()
+        yield
+        assert not has_focus(original, control)
+        click(f"window-{custom}")
+        yield
+        if attempt and d.backend != "tk":
+            yield
+            assert not minimized()
+        assert list(host.captions.values()) == [caption]
+        assert caption.window() == original and geometry() == bounds
+        assert plain_tool.control is control and d.sessions[custom] is binding
+        assert has_focus(original, control)
     binding.atoms[d.keys.TITLE].set("Floating title")
     yield
     assert caption.window() == original and list(host.captions.values()) == [caption]
@@ -696,6 +742,9 @@ def exercise(d):
     yield from drag_back(caption, False)
     yield
     assert not host.captions and not d.workbench.presentation.floating
+    click(f"window-{custom}")
+    yield
+    assert has_focus(window, plain_tool.control)
     assert d.sessions[custom] is binding and not binding.released
     assert any("Floating title" in str(label) for label in labels()), labels()
     d.close(custom)
@@ -908,8 +957,9 @@ def exercise(d):
     floating.invoke("solar")
     yield
     assert all(v.items["solar"].value for v in copies)
-    d.reveal(secondary)
+    host.toggle_float()
     yield
+    assert not host.captions and d.workbench.presentation.active == secondary
     d.close(secondary)
     yield
     assert secondary not in d.sessions and outline.read(d.keys.SELECTION) == "Sources"

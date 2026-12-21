@@ -734,11 +734,28 @@ class Desktop(Persistence):
             entry.install_fields()
         return True
 
+    def _floating_host(self, tab_id):
+        return next((host for host in self.workbench.presentation.floating
+                     if host.tab.id == tab_id), None)
+
+    def focus(self, tab_id):
+        """Select in place and request native focus, even if already active."""
+        result = self.workbench.select(tab_id)
+        if not isinstance(result, Rejected) and self.host is not None:
+            self.host.request_focus(self.sessions[tab_id], self._floating_host(tab_id))
+        return result
+
+    def dock(self, tab_id):
+        """Return a floating tab to its home pane, retaining the session."""
+        host = self._floating_host(tab_id)
+        if host is None:
+            return Rejected("tab is not floating")
+        return self.workbench.dock(host)
+
     def reveal(self, id):
-        for host in self.workbench.presentation.floating:
-            if host.tab.id == id:
-                return self.workbench.dock(host)
-        return self.workbench.select(id)
+        """Legacy select-and-dock operation, also exposed through REVEAL."""
+        host = self._floating_host(id)
+        return self.workbench.dock(host) if host else self.workbench.select(id)
 
     def close(self, id):
         return self.workbench.close(id)

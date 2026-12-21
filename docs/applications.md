@@ -58,6 +58,12 @@ options = dict(
 
 Use `Desktop(backend="qt6", **options)`. A layout must include main. A missing preferred region falls back to main unless the application supplies a matching expansion function in `lazy_panes`. For one explicit destination use `desk.open(link, region="details")`. The application chooses the initial arrangement. Users can move views afterwards.
 
+## Focus an existing tool
+
+Call `desk.focus(tab_id)` on the UI thread to select a docked tab or bring its existing floating window forward. The Windows list uses this operation. It preserves the tool instance, pane layout and window placement. The return value describes the logical selection. Even `Unchanged` requests keyboard focus again when the desktop is mounted. The provider delivers focus after the menu closes and the page is ready.
+
+Use `desk.dock(tab_id)` to return a floating tool to its home pane. It returns `Rejected` if the tool is already docked or closed. The existing `desk.reveal(tab_id)` and `REVEAL` action retain their original behaviour of docking a floating tool or selecting a docked tab.
+
 ## Keep state reactive
 
 With the default appearance provider, use `use_grip` inside a transformed view to read just the settings it needs. The individual keys are `THEME`, `ZOOM`, `FONT_SCALE`, `ANIMATIONS`, `THEMED` and `WALLPAPER`. Read `PALETTE` for resolved colours and `RESOLVED_MOTION` for motion policy. Use the `SET_APPEARANCE` action for edits. The combined `APPEARANCE` remains available. See the [Settings component](../src/gryth_pyrolyze/components.py).

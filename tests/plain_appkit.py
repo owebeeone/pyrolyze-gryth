@@ -8,4 +8,4 @@ from plain_tool import mounted
 
 @pyrolyze
 def native(tab):
-    UI.view(on_mount=mounted)
+    UI.text(value="", on_mount=mounted)
