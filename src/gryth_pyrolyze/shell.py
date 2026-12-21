@@ -13,17 +13,19 @@ from pyrolyze.motion import LayoutMotion
 from gryth import ToolLink
 
 from .appearance import ANIMATIONS, THEMES, Wallpaper, download, landscape, swatch, valid_color
+from .color_picker import ColorEntry, pick_color
 from .scrollbar import Scrollbar
 
 
-def color_items(desk, appearance, registry, drafts, edit, allowed):
+def color_items(tab, appearance, registry, drafts, edit, allowed):
+    desk = tab.desk
     theme = appearance.theme
     overrides = {name: value for key, name, value in appearance.color_overrides if key == theme}
     for plugin in registry.values():
         for name, spec in plugin.theme_colors.items():
             key = (theme, name)
             current = overrides.get(name, spec.defaults[theme])
-            text = drafts.get(key, current)
+            text, preview = drafts.get(key, (current, current))
             valid = valid_color(text.strip())
             row = "color-" + name
 
@@ -31,9 +33,23 @@ def color_items(desk, appearance, registry, drafts, edit, allowed):
                 if desk.set_theme_color(key[1], value, theme=key[0]):
                     edit({k: v for k, v in drafts.items() if k != key})
 
+            def update(value, key=key, last=preview):
+                color = value.strip() if valid_color(value.strip()) else last
+                edit({**drafts, key: (value, color)})
+
+            entry = ColorEntry(row, "input", "#RRGGBB", update, text, allowed,
+                               row=row, weight=2, background=preview,
+                               foreground=spec.preview_foregrounds.get(theme, appearance.palette.text))
+
+            def choose(entry=entry, title=spec.label, apply_color=commit):
+                value = pick_color(tab, entry, title)
+                if value and not tab.retired and not desk.read_only:
+                    apply_color(value)
+
             yield Item(row + ":label", "label", spec.label)
-            yield Item(row, "input", "#RRGGBB",
-                       lambda value, key=key: edit({**drafts, key: value}), text, allowed)
+            yield entry
+            if desk.backend in ("qt6", "tk", "appkit"):
+                yield Item(row + ":pick", "button", "Pick…", choose, enabled=allowed, row=row)
             if not valid:
                 yield Item(row + ":hint", "hint", "Enter a six-digit color such as #204060.")
             yield Item(row + ":apply", "button", "Apply", partial(commit, text.strip()),
@@ -117,7 +133,7 @@ def settings_form(tab, a, change, reset, read_only, reduced, image_status, regis
                 image=swatch(t, a.zoom),
             )
         )
-    colors = list(color_items(d, a, registry, drafts, edit, allowed))
+    colors = list(color_items(tab, a, registry, drafts, edit, allowed))
     if colors:
         result.append(Item("plugin-colors", "heading", "Plugin colors · " + a.palette.label))
         result.extend(colors)
@@ -191,6 +207,9 @@ class Mount:
         surface.refresh()
         if self.kind != "bar" and surface.last != previous and hasattr(surface, "scroll"):
             Scrollbar.panel(self.shell.desk.backend, surface.scroll, self.shell.appearance.palette)
+            for item in self.rows:
+                if isinstance(item, ColorEntry) and item.id in surface.controls:
+                    item.preview(self.shell.desk, surface.controls[item.id])
 
     def attach(self, widget):
         factory = self.shell.module.Surface

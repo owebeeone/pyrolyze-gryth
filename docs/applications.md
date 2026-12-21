@@ -118,7 +118,11 @@ def plugin(keys):
 Read `use_grip(tab.keys.THEME_COLORS)["example.editor.paper"]` in the plugin
 view. Gryth resolves the active theme, registered defaults and overrides.
 The Settings panel lists the active plugins' colors under **Plugin colors**.
-Enter a six-digit hex value and choose **Apply**. **Reset** restores that
+Confirming a color in **Pick…** applies it immediately. Cancel leaves the
+current color and any draft alone. For typed hex values, choose **Apply**.
+The entry previews the draft background. To preview a plugin’s text color,
+pass a mapping of theme IDs to RGB strings as `preview_foregrounds` when
+constructing `ThemeColor`. The default is the active palette’s text color. **Reset** restores that
 color for the current theme. Other themes retain their own overrides.
 
 A host can call `desk.set_theme_color("example.editor.paper", "#f5f0e9")`

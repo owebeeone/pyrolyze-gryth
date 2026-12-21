@@ -103,9 +103,11 @@ class ThemeColor:
 
     label: str
     defaults: Mapping[str, str]
+    preview_foregrounds: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         object.__setattr__(self, "defaults", frozen(self.defaults))
+        object.__setattr__(self, "preview_foregrounds", frozen(self.preview_foregrounds))
 
 
 @dataclass(frozen=True)

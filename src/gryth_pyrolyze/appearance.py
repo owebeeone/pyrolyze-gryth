@@ -108,7 +108,9 @@ def validate_colors(plugin):
                 and name.startswith(plugin.key.name + ".")
                 and isinstance(spec, ThemeColor) and isinstance(spec.label, str)
                 and spec.label.strip() and spec.defaults.keys() == THEMES.keys()
-                and all(valid_color(value) for value in spec.defaults.values())):
+                and all(valid_color(value) for value in spec.defaults.values())
+                and spec.preview_foregrounds.keys() <= THEMES.keys()
+                and all(valid_color(value) for value in spec.preview_foregrounds.values())):
             raise ValueError(f"Invalid theme color {name!r}")
 
 
