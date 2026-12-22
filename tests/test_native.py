@@ -499,7 +499,9 @@ def exercise(d):
         if d.backend == "tk":
             book = host.docking._panes["main"].notebook
             font = view("menu").style.lookup(str(book.cget("style")) + ".Tab", "font")
-            pixels = int(book.tk.call("font", "metrics", font or "TkDefaultFont", "-linespace"))
+            # Adjacent pixel sizes can share a line height on some systems.
+            # Read the size configured on the tab, as for Qt and AppKit.
+            pixels = -int(book.tk.splitlist(font)[1])
             return pixels, book.nametowidget(book.select()).winfo_y()
         strip = host.docking._strips["main"][0]
         return strip.font().pointSize(), strip.frame().size.height
