@@ -29,6 +29,8 @@ class Navigation:
     navigation: Callable | None = None
     allow_debug: bool = False
     menu_only: bool = False
+    overlay: bool = False
+    hidden_tools: tuple[str, ...] = ()
 
 
 @dataclass(eq=False)

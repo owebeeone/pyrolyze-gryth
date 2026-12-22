@@ -248,6 +248,8 @@ class Mount:
             self.tab.last_control = item.id
             desk.workbench.select(self.tab.id)
         desk.safe("action", item.id, item.action, *args)
+        if self.kind == "rail" and self.shell.navigation_overlay and self.shell.overlay_open:
+            self.shell.close_navigation()
         desk.changed()
 
     def accessible(self, item):
@@ -289,6 +291,8 @@ class Shell:
         self.bar = Mount(self, "bar")
         self.sidebar = Mount(self, "rail")
         self._rail_transition: _RailTransition | None = None
+        self.overlay_open = False
+        self._overlay_transition: _RailTransition | None = None
         self.image = None
         self.url = None
         self.image_version = 0
@@ -369,6 +373,8 @@ class Shell:
         return 82 if d.collapsed else d.sidebar_width
 
     def rail_width(self):
+        if self.navigation_overlay:
+            return self.desk.sidebar_width
         transition = self._rail_transition
         return transition.width if transition else self._rail_target()
 
@@ -383,6 +389,9 @@ class Shell:
         return policy.resolve(LayoutMotion)
 
     def collapse(self):
+        if self.navigation_overlay:
+            self.close_navigation()
+            return
         start = self.rail_width()
         self.desk.collapsed = not self.desk.collapsed
         target = self._rail_target()
@@ -431,6 +440,32 @@ class Shell:
     @property
     def menu_only(self):
         return self.desk.navigation.menu_only
+
+    @property
+    def navigation_overlay(self):
+        return self.menu_only and self.desk.navigation.overlay
+
+    def overlay_width(self):
+        if self._overlay_transition:
+            return self._overlay_transition.width
+        return self.desk.sidebar_width if self.overlay_open else 0
+
+    def toggle_navigation(self):
+        start = self.overlay_width()
+        self.overlay_open = not self.overlay_open
+        target = self.desk.sidebar_width if self.overlay_open else 0
+        recipe = self._rail_recipe()
+        self._overlay_transition = (
+            _RailTransition(start, target, monotonic(), recipe, start)
+            if recipe and start != target else None
+        )
+        if not self.overlay_open:
+            self.focus_menu = True
+        self.desk.changed()
+
+    def close_navigation(self):
+        if self.overlay_open:
+            self.toggle_navigation()
 
     def toolbar(self):
         if self.menu_only:
@@ -489,6 +524,9 @@ class Shell:
         ]
 
     def popup(self):
+        if self.navigation_overlay:
+            self.toggle_navigation()
+            return
         bar = next(v for v in self.views.values() if v.kind == "bar")
         self.modal = True
         try:
@@ -542,12 +580,15 @@ class Shell:
             if not t.retired
         ]
 
-    def launchers(self):
+    def launchers(self, *, include_settings=True):
         d = self.desk
-        rows = [Item("tools", "heading", "Tools")]
+        rows = []
         for name, tool in d.tools.items():
-            if name == "gryth.help":
+            if (name == "gryth.help" or name in d.navigation.hidden_tools
+                    or (name == "gryth.settings" and not include_settings)):
                 continue
+            if not rows:
+                rows.append(Item("tools", "heading", "Tools"))
             params = (
                 {"document": d.document_id}
                 if any(f.name == "document" and f.required for f in tool.link_fields)
@@ -599,11 +640,12 @@ class Shell:
 
     def rail(self):
         d = self.desk
-        if not self.expanded() and d.navigation.navigation:
+        if not self.expanded() and d.navigation.navigation and not self.navigation_overlay:
             return []
         rows = [
             Item(
-                "collapse", "button", "›" if d.collapsed else "Collapse", self.collapse
+                "collapse", "button", "Close menu" if self.navigation_overlay else
+                "›" if d.collapsed else "Collapse", self.collapse
             )
         ]
         if self.expanded():
@@ -619,12 +661,14 @@ class Shell:
                     self.back,
                 )
             )
-        if d.collapsed:
+        if d.collapsed and not self.navigation_overlay:
             return rows
+        if self.navigation_overlay and d.navigation.navigation and not self.expanded():
+            return rows + list(d.navigation.navigation(d))
         if d.navigation.content and not self.expanded():
             return rows + list(d.navigation.content(d))
         rows.extend(self.actions())
-        rows.extend(i for i in self.launchers() if i.id != "gryth.settings")
+        rows.extend(self.launchers(include_settings=False))
         rows.append(Item("windows", "heading", "Windows"))
         rows.extend(self.windows())
         if self.expanded():
@@ -822,6 +866,11 @@ class Shell:
                            or transition.recipe != self._rail_recipe()
                            or not transition.advance(monotonic())):
             self._rail_transition = None
+        overlay = self._overlay_transition
+        if overlay and (overlay.target != (d.sidebar_width if self.overlay_open else 0)
+                        or overlay.recipe != self._rail_recipe()
+                        or not overlay.advance(monotonic())):
+            self._overlay_transition = None
         self.refresh_captions()
         for v in tuple(self.views.values()):
             if transition and v.kind == "bar":

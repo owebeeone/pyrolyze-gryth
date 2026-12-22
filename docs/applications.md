@@ -43,6 +43,15 @@ For installed extensions, substitute the [approved discovery loop](plugins.md#ch
 
 Use `Navigation(brand="Notes", menu_only=True)` for a compact menu. Supply application commands through the navigation callbacks. Developer access defaults to disabled. Keep app-specific status content in the provider's supported `status_view` slot. Subscribe to data in the view so native widgets can be replaced safely.
 
+On Qt 6 and Tk, add `overlay=True` to that navigation configuration to make
+the title button slide the original navigation panel over the content.
+The panel keeps the tab actions, Settings, tool and command sections, and
+window list. The title button or **Close menu** slides it closed; choosing an
+action also closes it. The content keeps its size while the panel moves.
+Animation speed and reduced motion follow Settings. Use `hidden_tools=(tool_id,)`
+when a command already opens that tool, to keep one visible launch action
+without removing the tool or command from the registry.
+
 ## Choose where tools open
 
 The default desk has **main** and **side** panes weighted 3 to 2. The browser role targets main and the crew role targets side. Settings uses crew. To place browsers on the left and Settings on the right, pass these options when building the desktop.
