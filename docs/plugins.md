@@ -1,12 +1,12 @@
 # Gryth plugin contract and discovery protocol
 
-This specification describes the Python implementation in pyrolyze-gryth 0.1.0. **Must** marks a requirement for interoperable plugins. **Should** marks guidance. Some obligations, such as avoiding import side effects, depend on the author. See the [contract types](../src/gryth/__init__.py) and [host](../src/gryth_pyrolyze/__init__.py).
+This specification describes the Python implementation in pyrolyze-gryth 0.1.1. **Must** marks a requirement for interoperable plugins. **Should** marks guidance. Some obligations, such as avoiding import side effects, depend on the author. See the [contract types](../src/gryth/__init__.py) and [host](../src/gryth_pyrolyze/__init__.py).
 
 ## Three independent versions
 
 | Identifier | Current example | Meaning |
 |---|---|---|
-| Distribution version | `0.1.0` | Installed package release used in the host allowlist |
+| Distribution version | `0.1.1` | Installed package release used in the host allowlist |
 | `Plugin.api_version` | `2` | Registration contract accepted by the host |
 | `ToolLink.version` | `1` | Format of an open request or stored link |
 
