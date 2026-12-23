@@ -285,6 +285,7 @@ class Shell:
         self.desk, self.module = desk, module
         self.views = {}
         self.captions = {}
+        self.caption_glow = False
         self.backdrop = Wallpaper()
         self.docking = None
         self.strip_theme = None
@@ -897,6 +898,12 @@ class Shell:
                 # The toolbar and rail share a width even before native layout catches up.
                 v.last = None
             v.mount.refresh(v)
+        if glow := getattr(self.module, "caption_glow", None):
+            for surface in self.views.values():
+                if surface.kind == "bar":
+                    glow(surface.window(), self.caption_glow)
+            for caption in self.captions.values():
+                glow(caption.widget, self.caption_glow)
         self.backdrop.refresh(self.wallpaper(), a.regions)
         if self.after_join:
             tab = self.after_join
