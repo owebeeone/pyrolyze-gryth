@@ -7,6 +7,9 @@ class CheckMenu:
     button = None
     menu = None
 
+    def __init__(self, provider):
+        self.provider = provider
+
     def attach(self, button):
         self.button = button
 
@@ -17,14 +20,13 @@ class CheckMenu:
             self.button = None
 
     def popup(self, theme):
-        from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QMenu
+        Qt = self.provider.Qt
 
         button = self.button
         if button is None or self.menu is not None:
             return
 
-        class Choices(QMenu):
+        class Choices(self.provider.QMenu):
             def mouseReleaseEvent(self, event):
                 action = self.actionAt(event.position().toPoint())
                 if action and event.button() == Qt.LeftButton and action.isCheckable():

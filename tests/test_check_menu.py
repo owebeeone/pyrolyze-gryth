@@ -27,7 +27,8 @@ second = button.addAction("Two")
 for option in (first, second):
     option.setCheckable(True)
 theme = SimpleNamespace(window="#eee", text="#333", border="#555", accent="#222", on_accent="#fff")
-binding = CheckMenu()
+from pyrolyze.desktop import load_desktop_backend
+binding = CheckMenu(load_desktop_backend("qt6"))
 binding.attach(button)
 binding.popup(theme)
 app.processEvents()
