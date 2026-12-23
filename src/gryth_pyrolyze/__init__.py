@@ -301,6 +301,7 @@ class Desktop(Persistence):
         def root(grip, value):
             return register(self.stack, self.home, atom(grip, initial=value))
 
+        self.window_placement = root(k.key("WINDOW_PLACEMENT"), None)
         self.board_key = k.key("WORKBENCH")
         self.board_atom = root(self.board_key, self.workbench)
         self.reduced_key = k.key("SYSTEM_REDUCED_MOTION")

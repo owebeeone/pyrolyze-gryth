@@ -262,6 +262,23 @@ def test_invalid_window_size_is_ignored(size):
         asyncio.run(d.shutdown())
 
 
+@pytest.mark.parametrize("placement", [None, {"display": []}, {
+    "display": {"name": "bad", "area": dict(x=0, y=0, width=0, height=600)},
+    "bounds": dict(x=0, y=0, width=920, height=600),
+}])
+def test_size_survives_missing_or_invalid_placement(tmp_path, placement):
+    d = Desktop(backend="qt6", store=tmp_path / "desk.json")
+    try:
+        data = dict(d.snapshot(), window_size=[920, 600])
+        if placement is not None:
+            data["window_placement"] = placement
+        d.restore(data)
+        assert d.window_size == (920, 600)
+        assert "window_placement" not in d.snapshot()
+    finally:
+        asyncio.run(d.shutdown())
+
+
 def test_memory_desk_does_not_restore_size():
     d = Desktop(backend="tk")
     try:

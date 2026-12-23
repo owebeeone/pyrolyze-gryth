@@ -10,6 +10,7 @@ from pyrolyze.magic_tabs import Applied, PaneGroup
 from gryth import ToolLink
 
 from .appearance import Appearance
+from .geometry import WindowPlacement
 
 
 def encode(layout):
@@ -68,6 +69,9 @@ class Persistence:
         )
         if self.store and self.window_size:
             result["window_size"] = self.window_size
+            placement = self.window_placement.get()
+            if placement and self.window_size == (placement.bounds.width, placement.bounds.height):
+                result["window_placement"] = asdict(placement)
         if not self.external:
             result["appearance"] = asdict(self.appearance.get())
         return result
@@ -158,6 +162,10 @@ class Persistence:
         if (self.store and isinstance(size, (list, tuple)) and len(size) == 2
                 and all(type(value) is int and value > 0 for value in size)):
             self.window_size = tuple(size)
+            if self.backend == "qt6":
+                placement = WindowPlacement.from_dict(data.get("window_placement"))
+                if placement and self.window_size == (placement.bounds.width, placement.bounds.height):
+                    self.window_placement.set(placement)
         if not self.external:
             self.appearance.set(appearance)
 
@@ -178,6 +186,8 @@ class Persistence:
         if not self.store or self.stopping or self.resetting or self.read_only:
             return False
         try:
+            if self.host and self.backend == "qt6":
+                self.host.capture_window()
             self.store.parent.mkdir(exist_ok=True, parents=True)
             with tempfile.NamedTemporaryFile(
                 dir=self.store.parent, mode="w", encoding="utf8", delete=False
@@ -219,6 +229,7 @@ class Persistence:
         if not self.resetting or self.sessions or self.failed or self.stopping:
             return
         self.window_size = None
+        self.window_placement.set(None)
         self.sidebar_width = 200
         self.debug = self.collapsed = False
         self.workbench = self.new_board()

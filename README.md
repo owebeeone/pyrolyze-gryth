@@ -67,7 +67,28 @@ def start_lookup(tab, pool, lookup, query, apply_result):
 
 Calling `deliver` queues the callback for the desktop event loop, including when the caller is already on the UI thread. The host checks binding identity, route, document revision, access and read-only state at delivery. Results arriving after retargeting, reset, close or shutdown are discarded. Pass plain data from workers. Keep toolkit and GRIP access on the UI thread. The guard does not cancel the underlying job or order multiple requests on the same route.
 
-With `Desktop(store=path)`, the normal desk record includes the main window size. Load before mounting and save before teardown as above. On restore, the provider bounds the size to the current display and centers the window. A memory-only desk leaves the default size alone. The record omits screen coordinates, minimized and maximized state.
+### Restore window placement
+
+Use `Desktop(backend="qt6", store=path)` with a stable session file. Register the plugins, call `desk.load()` before mounting and open the initial tools only if loading returns false. Call `desk.save()` before teardown as above. Gryth tracks the last visible normal main window. It does not reopen minimized, maximized or full screen.
+
+Qt 6 matches the display by serial number, then name, then overlap with the saved window, with the window's current display as fallback. It preserves the client size in logical pixels and maps the frame origin relative to the available work area. A smaller area can shrink the window. Display identifiers can be missing or duplicated. Native minimum sizes and compositor restrictions (especially Wayland) can limit placement.
+
+Tk, AppKit and older size-only records use the provider's bounded, centered size restore. Memory-only desks leave placement to the provider. Floating tool positions are not automatically persisted. To manage another Qt top-level window, keep a separate JSON record per stable window key:
+
+```python
+from dataclasses import asdict
+from gryth_pyrolyze.geometry import WindowPlacement, capture_qt_window, restore_qt_window
+
+# After showing the window
+if saved := WindowPlacement.from_dict(settings.get("inspector")):
+    restore_qt_window(window, saved)
+
+# While visible, before hiding or closing
+if current := capture_qt_window(window):
+    settings["inspector"] = asdict(current)
+```
+
+For other toolkits, `WindowPlacement.resolve(displays, frame=(extra_width, extra_height))` accepts a sequence of `Display` values in logical coordinates, preferred fallback first. It returns a `Rect` or `None` for an empty list.
 
 ## Verification and boundaries
 

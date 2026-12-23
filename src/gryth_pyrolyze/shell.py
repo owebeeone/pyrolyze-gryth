@@ -14,6 +14,7 @@ from gryth import ToolLink
 
 from .appearance import ANIMATIONS, THEMES, Wallpaper, download, landscape, swatch, valid_color
 from .color_picker import ColorEntry, pick_color
+from .geometry import capture_qt_window, restore_qt_window
 from .scrollbar import Scrollbar
 
 
@@ -801,6 +802,23 @@ class Shell:
             self.image_version += 1
             self.future = None
 
+    def capture_window(self, window=None):
+        """Refresh the last normal geometry, including saves between timer ticks."""
+        d = self.desk
+        if not self.alive or self.restore_window is not None or self.restore_size:
+            return
+        if window is None:
+            bar = next((v for v in self.views.values() if v.kind == "bar"), None)
+            window = bar.window() if bar else None
+        if window is None or not hasattr(self.module, "window_size"):
+            return
+        if size := self.module.window_size(window):
+            d.window_size = size
+            if d.backend == "qt6":
+                placement = capture_qt_window(window)
+                if placement and placement != d.window_placement.get():
+                    d.window_placement.set(placement)
+
     def tick(self):
         if not self.alive:
             return
@@ -817,10 +835,12 @@ class Shell:
                     self.restore_window(window)
                     self.restore_window = self.restore_size = None
                 elif self.restore_size:
-                    self.module.resize_window(window, *self.restore_size)
+                    saved = d.window_placement.get()
+                    if not saved or not restore_qt_window(window, saved):
+                        self.module.resize_window(window, *self.restore_size)
                     self.restore_size = None
-                elif size := self.module.window_size(window):
-                    d.window_size = size
+                else:
+                    self.capture_window(window)
         if d.resetting:
             d.finish_reset()
             return
@@ -916,6 +936,7 @@ class Shell:
         signature = (
             d.workbench.snapshot.revision,
             d.window_size,
+            d.window_placement.get(),
             d.sidebar_width,
             d.appearance.get(),
             d.document_id,
