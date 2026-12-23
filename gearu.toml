@@ -15,4 +15,4 @@ manifest = "pyproject.toml"
 checks = [
     ["uv", "run", "--no-project", "--python", "3.12", "python", "scripts/check_release.py"],
 ]
-github_notes = "Gryth {tag} adds plugin theme colors, shared scrollbars, and optional navigation overlays on Qt 6 and Tk. It restores tab focus when activating a window and uses PyRolyze 0.1.6 for Direct Mode moves."
+github_notes = "Gryth {tag} restores saved Qt window placement across monitor and work area changes and supports existing size-only records."
