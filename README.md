@@ -47,6 +47,23 @@ finally:
 
 The [Outline](https://github.com/owebeeone/pyrolyze-gryth/blob/main/examples/outline/outline/_plugin.py) and [Inspector](https://github.com/owebeeone/pyrolyze-gryth/blob/main/examples/inspector/inspector/_plugin.py) distributions can also be added explicitly. Plugins execute trusted in-process Python. Discovery reads metadata only. Each desk owns a reactive registry, with an optional caller-supplied Grok. Keep the GUI loop pumping during asynchronous plugin removal so holds can drain. Close the native root before awaiting final shutdown. The caller closes any caller-owned Grok.
 
+A tool view can be a zero-argument PyRolyze component. Gryth selects its GRIP context before rendering. Read your own grips directly and request the current binding only when needed.
+
+```python
+from grip_pyrolyze import use_grip
+from gryth_pyrolyze import TAB
+from pyrolyze.api import pyrolyze
+
+
+@pyrolyze
+def details():
+    tab = use_grip(TAB)
+    title = use_grip(tab.keys.TITLE)
+    # Render the title with your provider.
+```
+
+`TAB` belongs to the logical tab and survives floating and redocking. Outside a tab its default is `None`. Keep the binding out of saved state. Existing views that accept a positional argument still receive the binding, including views with an optional positional argument.
+
 Use `all_views(component)` to register one transformed component for every provider. An explicit entry for a provider takes priority over the portable `"*"` fallback. `Panel` binds application actions and data to reusable panel descriptions. The desktop provider reconciles keyed native controls on a GUI timer. Plugin-specific components may consume GRIP directly inside the tab context. Keep view state in per-binding taps and document producers outside the binding. Use guarded setters for synchronous writes and `ui_guard` for asynchronous delivery. Use the RETARGET handle for link field changes. Persist JSON-safe identifiers and options only.
 
 ## Host-managed behavior

@@ -18,7 +18,7 @@ from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, TabBinding, Workbe
 from gryth import ID, Invocation, Keys, Plugin, ToolLink, frozen, payload
 
 from .appearance import THEMES, Appearance, resolve_colors, validate_colors
-from .binding import Binding, Delivery, register
+from .binding import TAB as TAB, Binding, Delivery, register
 from .storage import Persistence
 
 

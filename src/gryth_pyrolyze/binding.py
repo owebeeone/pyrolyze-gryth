@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections import deque
 from contextlib import ExitStack
 from dataclasses import dataclass
+from inspect import signature
 from threading import Lock
 from typing import Any
 from uuid import uuid4
 
-from grip_core import create_atom_value_tap as atom
+from grip_core import Grip, create_atom_value_tap as atom
+from grip_pyrolyze import define_grip
 
 from gryth import frozen, payload
 
@@ -87,6 +89,7 @@ class Binding:
         self.title = self.tool.label if self.tool else "Missing tool"
         self.atoms = {}
         for grip, value in (
+            (TAB, self),
             (k.TOOL_ID, self.tool_id),
             (k.PARAMS, self.params),
             (k.SOURCE, None),
@@ -134,6 +137,17 @@ class Binding:
             from .components import missing
 
             self.body = missing
+
+        # Preserve the original call for views accepting a positional binding.
+        # Decide once at bind time, never retry a view that raises TypeError.
+        params = signature(self.body)
+        try:
+            params.bind(self)
+        except TypeError:
+            params.bind()
+            self.pass_binding = False
+        else:
+            self.pass_binding = True
 
         titles = self.context.get_grip_consumer_context().get_or_create_consumer(k.TITLE)
         self.stack.callback(titles.subscribe_priority(self._title_changed))
@@ -274,3 +288,7 @@ class Binding:
             if self.desk.sessions.get(self.id) is self:
                 del self.desk.sessions[self.id]
             self.desk.changed()
+
+
+# A shared identifier only. The producer is owned by the individual tab.
+TAB: Grip[Binding | None] = define_grip("TAB", scope="gryth", value_type=Binding)

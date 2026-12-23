@@ -144,3 +144,18 @@ def test_wallpaper_split_reveals_one_continuous_image():
         desk.refresh(picture, regions)
         assert len(slices["left"]) == divider * 3
         assert slices["left"] + slices["right"] == picture.tobytes()
+
+
+def test_tab_grip_is_local_and_released(desk):
+    from gryth_pyrolyze import TAB
+
+    a = next(t for t in desk.sessions.values() if t.tool_id == "example.outline.tree")
+    b = next(t for t in desk.sessions.values() if t.tool_id == "gryth.settings")
+    assert a.read(TAB) is a and b.read(TAB) is b
+    assert desk.grok.query(TAB, desk.main).get() is None
+    assert not b.pass_binding
+    assert a.pass_binding  # outline example still accepts the positional tab
+    desk.close(a.id)
+    assert a.released and a.atoms[TAB].get_home_context() is None
+    assert desk.grok.query(TAB, a.context.get_grip_consumer_context()).get() is None
+    assert b.read(TAB) is b

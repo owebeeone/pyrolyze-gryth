@@ -27,6 +27,7 @@ def plugin(backend, keys):
     })
 
 
-def mounted(widget):
-    global control
+def mounted(widget, tab=None):
+    global control, mounted_tab
+    mounted_tab = tab
     control = widget

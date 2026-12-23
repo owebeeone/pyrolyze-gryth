@@ -12,6 +12,7 @@ from pyrolyze.windows import WindowRoot
 from gryth import Plugin, Tool
 
 from .appearance import Appearance
+from .binding import TAB
 from .shell import Mount, settings_form
 
 
@@ -26,9 +27,13 @@ def app(desktop, surface: ComponentRef[[Workbench, Arrangement]]):
 
 @pyrolyze
 def ToolBody(context):
-    body: ComponentRef[[object]] = context.body
     with app_context_override[GRIP_CONTEXT_KEY](context.context):
-        body(context)
+        if context.pass_binding:
+            legacy: ComponentRef[[object]] = context.body
+            legacy(context)
+        else:
+            body: ComponentRef[[]] = context.body
+            body()
 
 
 @pyrolyze
@@ -41,7 +46,8 @@ def Panel(tab, build):
 
 
 @pyrolyze
-def missing(tab):
+def missing():
+    tab = use_grip(TAB)
     Panel(tab, missing_form)
 
 
@@ -56,7 +62,8 @@ def missing_form(tab):
 
 
 @pyrolyze
-def settings(tab):
+def settings():
+    tab = use_grip(TAB)
     keys = tab.keys
     theme = use_grip(keys.THEME)
     registry = use_grip(keys.REGISTRY)
@@ -88,7 +95,8 @@ def settings(tab):
 
 
 @pyrolyze
-def help_page(tab):
+def help_page():
+    tab = use_grip(TAB)
     Panel(tab, help_form)
 
 
@@ -130,7 +138,8 @@ def help_plugin(keys):
 
 
 @pyrolyze
-def welcome(tab):
+def welcome():
+    tab = use_grip(TAB)
     Panel(tab, welcome_form)
 
 

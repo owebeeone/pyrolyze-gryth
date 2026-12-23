@@ -643,6 +643,8 @@ def exercise(d):
     yield
     assert plain_tool.events == [(get_ident(), "ready")]
     assert plain_tool.control is not None
+    if d.backend == "qt6":
+        assert plain_tool.mounted_tab is binding
     assert not host.captions
     if d.backend == "qt6":
         point = window.geometry().center()
