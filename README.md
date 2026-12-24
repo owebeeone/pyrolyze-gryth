@@ -126,3 +126,9 @@ At mount time PyRolyze looks up the requested name in the `pyrolyze.desktop` ent
 Gryth opens the desk and owns the GRIP session. `pyrolyze.desktop.PanelSurface` handles the layout of `PanelItem` descriptions. The adapter creates controls, handles focus, and implements the native event loop. Its placement hook captures geometry and returns a callback for a replacement window. Backend classes stay loaded across a sample reload.
 
 For [focus requests](docs/applications.md#focus-an-existing-tool), implement `focus_tab(docking, tab_id, region, caption)`. The host passes a region ID for a docked page or the current caption for a floating window. Return `False` while the page is mounting and `True` once the native focus request has been issued. Providers without this hook still select the logical tab.
+
+## Optional model context protocol service
+
+Install `pyrolyze-gryth[mcp]` to use the [opt-in desktop MCP service](docs/mcp.md).
+Applications choose their discovery directory, instance name and additional tools.
+A normal desktop starts without a listener.

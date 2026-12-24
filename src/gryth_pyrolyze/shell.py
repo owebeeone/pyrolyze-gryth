@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -16,6 +17,33 @@ from .appearance import ANIMATIONS, THEMES, Wallpaper, download, landscape, swat
 from .color_picker import ColorEntry, pick_color
 from .geometry import capture_qt_window, restore_qt_window
 from .scrollbar import Scrollbar
+
+
+@dataclass(frozen=True)
+class MenuAction:
+    """One persistent checkable choice, keyed within its button."""
+
+    object_name: str
+    label: str
+    checked: bool
+    action: Callable[[], None]
+
+
+@dataclass(frozen=True, kw_only=True)
+class PanelControl(Item):
+    """Optional native identity, accessibility and lifetime hooks for a panel row."""
+
+    object_name: str = ""
+    tooltip: str = ""
+    accessible_name: str = ""
+    on_mount: Callable[[object], None] | None = None
+    on_unmount: Callable[[object], None] | None = None
+    menu_actions: tuple[MenuAction, ...] = ()
+
+    def __post_init__(self):
+        names = {entry.object_name for entry in self.menu_actions}
+        if "" in names or len(names) != len(self.menu_actions):
+            raise ValueError("Menu actions need distinct nonempty object names")
 
 
 def color_items(tab, appearance, registry, drafts, edit, allowed):
@@ -59,14 +87,52 @@ def color_items(tab, appearance, registry, drafts, edit, allowed):
                        enabled=allowed and (name in overrides or key in drafts), row=row + ":actions")
 
 
-def settings_form(tab, a, change, reset, read_only, reduced, image_status, registry, drafts, edit):
+@dataclass(frozen=True)
+class Slider(Item):
+    """A stepped numeric panel item. Actions receive values in the model's units."""
+
+    kind: str = "slider"
+    label: str = ""
+    minimum: float = 0
+    maximum: float = 1
+    step: float = 1
+    stationary: bool = False
+    value_format: str = "g"
+
+
+def settings_form(tab, a, change, reset, read_only, reduced, image_status, registry, drafts, edit,
+                  *, mcp_status=None):
     d = tab.desk
     allowed = not read_only and bool(change)
-    result = [Item("display", "heading", "Display")]
+    result = []
+    if d.mcp is not None:
+        enabled, busy, message = mcp_status or d.mcp.status.get()
+        config = d.mcp.config
+        result.extend([
+            Item("mcp", "heading", "Model Context Protocol"),
+            Item("mcp-enabled", "check", config.label, d.mcp.toggle, enabled, not read_only and not busy),
+            Item("mcp-status", "hint", message),
+            Item("mcp-scope", "hint", config.scope),
+        ])
+    result.append(Item("display", "heading", "Display"))
     for key, label, val, step, low, high in (
         ("zoom", "Scale", a.zoom, 0.05, 0.7, 1.5),
         ("font_scale", "Font scale", a.font_scale, 0.5, 5, 15),
     ):
+
+        spec = ".0%" if key == "zoom" else "g"
+        # Older providers and other backends keep their existing steppers.
+        if getattr(d.host.module.Surface, "supports_slider", False):
+            def set_scale(value, key=key):
+                change(**{key: value})
+
+            result.extend([
+                Item(key, "label", label, row=key, weight=2),
+                Item(key + "-value", "number", format(val, spec), row=key),
+                Slider(key + "-slider", label=label, action=set_scale, value=val, enabled=allowed,
+                       minimum=low, maximum=high, step=step, stationary=True, value_format=spec),
+            ])
+            continue
 
         def adjust(direction, key=key, step=step, low=low, high=high):
             v = getattr(d.appearance.get(), key)
@@ -86,7 +152,7 @@ def settings_form(tab, a, change, reset, read_only, reduced, image_status, regis
                 Item(
                     key + "-value",
                     "number",
-                    f"{val:.0%}" if key == "zoom" else f"{val:g}",
+                    format(val, spec),
                     row=key,
                     weight=2,
                 ),
@@ -958,5 +1024,7 @@ class Shell:
 
     def close(self):
         self.alive = False
+        if self.desk.mcp is not None:
+            self.desk.mcp.close()
         self.desk.delivery.close()
         self.pool.shutdown(wait=False, cancel_futures=True)

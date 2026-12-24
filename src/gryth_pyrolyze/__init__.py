@@ -250,6 +250,7 @@ class Desktop(Persistence):
         permissions=(),
         image_hosts=(),
         can_access=lambda doc: True,
+        mcp=None,
     ):
         if not isinstance(backend, str) or not backend.isidentifier():
             raise ValueError("unknown backend")
@@ -315,6 +316,12 @@ class Desktop(Persistence):
         self.documents = root(k.DOCUMENTS, frozen({}))
         self.current = root(k.DOCUMENT, None)
         self.image_status = root(k.IMAGE_STATUS, "")
+        self.mcp = None
+        status = root(k.MCP_STATUS, (False, False, "Off"))
+        if mcp is not None:
+            from .mcp import DesktopMCP
+
+            self.mcp = DesktopMCP(self, mcp, status)
         fields = {name: getattr(k, name.upper()) for name in asdict(self.default_appearance)}
 
         def derive(output, inputs, compute):
@@ -467,6 +474,8 @@ class Desktop(Persistence):
     async def remove(self, reg):
         if self.plugins.get(reg.plugin.key) is not reg or reg.retiring:
             return False
+        if self.mcp is not None:
+            self.mcp.retire(reg)
         reg.retiring = True
         self.publish()
         victims = [t for t in self.sessions.values() if t.tool_id in reg.plugin.tools]
@@ -492,6 +501,8 @@ class Desktop(Persistence):
         if self.closed:
             return
         self.stopping = True
+        if self.mcp is not None:
+            self.mcp.close()
         self.delivery.close()
         victims = list(self.sessions.values())
         for tab in victims:

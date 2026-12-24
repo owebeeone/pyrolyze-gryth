@@ -866,11 +866,20 @@ def exercise(d):
     check_appearance()
     active = d.workbench.presentation.active
     initial = tab_metrics()
-    click("zoom+")
+    sliders = getattr(host.module.Surface, "supports_slider", False)
+    if sliders:
+        zoom = view("zoom-slider").controls["zoom-slider"].track
+        font = view("font_scale-slider").controls["font_scale-slider"].track
+        zoom.setValue(zoom.value() + 1)
+    else:
+        click("zoom+")
     yield
     larger = tab_metrics()
     assert larger[0] > initial[0] and larger[1] >= initial[1], (initial, larger)
-    click("font_scale-")
+    if sliders:
+        font.setValue(font.value() - 1)
+    else:
+        click("font_scale-")
     yield
     smaller = tab_metrics()
     assert smaller[0] < larger[0] and smaller[1] <= larger[1], (larger, smaller)
@@ -898,16 +907,27 @@ def exercise(d):
         yield
         assert surface.body.yview()[0] > 0
         surface.body.yview_moveto(0)
-    assert not view("zoom+").items["zoom+"].enabled
-    assert not view("font_scale+").items["font_scale+"].enabled
+    if sliders:
+        assert zoom.value() == zoom.maximum() == 16
+        assert font.value() == font.maximum() == 20
+        assert view("zoom-value").items["zoom-value"].label == "150%"
+    else:
+        assert not view("zoom+").items["zoom+"].enabled
+        assert not view("font_scale+").items["font_scale+"].enabled
     d.mode.set(True)
     yield
+    if sliders:
+        assert not zoom.isEnabled() and not font.isEnabled()
     assert not view("animations-slow").items["animations-slow"].enabled
     assert not view("light").items["light"].enabled and not change(theme="light")
     d.mode.set(False)
     change(zoom=0.7, font_scale=5)
     yield
-    assert not view("zoom-").items["zoom-"].enabled
+    if sliders:
+        assert zoom.value() == font.value() == 0
+        assert view("font_scale-value").items["font_scale-value"].label == "5"
+    else:
+        assert not view("zoom-").items["zoom-"].enabled
     change(zoom=1, font_scale=10)
     yield
     outline = view("inspect").mount.tab

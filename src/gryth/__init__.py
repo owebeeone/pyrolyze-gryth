@@ -162,6 +162,7 @@ class Keys:
             "COLOR_OVERRIDES",
             "RESOLVED_MOTION",
             "IMAGE_STATUS",
+            "MCP_STATUS",
             "SET_APPEARANCE",
             "RESET_LAYOUT",
             "SELECTION",

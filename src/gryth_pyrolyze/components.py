@@ -79,6 +79,7 @@ def settings():
     change = use_grip(keys.SET_APPEARANCE)
     reset = use_grip(keys.RESET_LAYOUT)
     image_status = use_grip(keys.IMAGE_STATUS)
+    mcp_status = use_grip(keys.MCP_STATUS)
     notice = use_grip(tab.desk.notice_key)
     appearance = Appearance(theme=theme, zoom=zoom, font_scale=font_scale,
                             themed=themed, wallpaper=wallpaper, animations=animations,
@@ -87,8 +88,9 @@ def settings():
     use_effect(
         lambda: owner.set_items(settings_form(
             tab, appearance, change, reset, read_only, reduced, image_status, registry, drafts, edit,
+            mcp_status=mcp_status,
         )),
-        deps=(owner, appearance, change, reset, read_only, reduced, image_status, notice, registry, drafts),
+        deps=(owner, appearance, change, reset, read_only, reduced, image_status, mcp_status, notice, registry, drafts),
     )
     view: ComponentRef[[object]] = tab.desk.host.module.panel
     view(owner)
