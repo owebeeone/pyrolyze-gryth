@@ -90,7 +90,7 @@ Use `Desktop(backend="qt6", store=path)` with a stable session file. Register th
 
 Qt 6 matches the display by serial number, then name, then overlap with the saved window, with the window's current display as fallback. It preserves the client size in logical pixels and maps the frame origin relative to the available work area. A smaller area can shrink the window. Display identifiers can be missing or duplicated. Native minimum sizes and compositor restrictions (especially Wayland) can limit placement.
 
-Tk, AppKit and older size-only records use the provider's bounded, centered size restore. Memory-only desks leave placement to the provider. Floating tool positions are not automatically persisted. To manage another Qt top-level window, keep a separate JSON record per stable window key:
+Tk, AppKit and older size-only records use the provider's bounded, centered size restore. Memory-only desks leave placement to the provider unless they call `restore_window_state`. Floating tool positions are not automatically persisted. To manage another Qt top-level window, keep a separate JSON record per stable window key:
 
 ```python
 from dataclasses import asdict
@@ -104,6 +104,8 @@ if saved := WindowPlacement.from_dict(settings.get("inspector")):
 if current := capture_qt_window(window):
     settings["inspector"] = asdict(current)
 ```
+
+To keep the main window's place without saving the session, call `desk.restore_window_state(saved)` before mounting (pass `None` the first time) and store the JSON data from `desk.window_state()` when closing.
 
 For other toolkits, `WindowPlacement.resolve(displays, frame=(extra_width, extra_height))` accepts a sequence of `Display` values in logical coordinates, preferred fallback first. It returns a `Rect` or `None` for an empty list.
 

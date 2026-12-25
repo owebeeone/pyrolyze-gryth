@@ -22,7 +22,7 @@ def app(desktop, surface: ComponentRef[[Workbench, Arrangement]]):
     motion = use_grip(desktop.keys.RESOLVED_MOTION)
     with app_context_override[MOTION_POLICY](motion):
         with WindowRoot():
-            WorkbenchView(board, surface)
+            WorkbenchView(board, surface, desktop.window_icon)
 
 
 @pyrolyze

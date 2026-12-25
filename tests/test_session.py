@@ -1,9 +1,11 @@
 import asyncio
+import json
 
 import pytest
 from grip_core import GripRegistry, Grok, create_atom_value_tap
 
 from gryth import Command, Keys, Plugin, ToolLink
+from gryth_pyrolyze.geometry import Display, Rect, WindowPlacement
 from gryth_pyrolyze import Desktop
 from gryth_pyrolyze.appearance import Appearance, permitted
 from desk_fixture import example
@@ -260,6 +262,25 @@ def test_invalid_window_size_is_ignored(size):
         assert d.window_size is None
     finally:
         asyncio.run(d.shutdown())
+
+
+def test_window_state_moves_between_memory_desks():
+    placement = WindowPlacement(Rect(53, 67, 920, 600), Display("one", Rect(0, 0, 1920, 1040)))
+    first, second = Desktop(backend="qt6"), Desktop(backend="qt6")
+    try:
+        assert first.window_state() == {}
+        first.window_size = (920, 600)
+        first.window_placement.set(placement)
+        state = json.loads(json.dumps(first.window_state()))
+        second.restore_window_state(state)
+        assert second.window_size == (920, 600)
+        assert second.window_placement.get() == placement
+        assert "window_size" not in second.snapshot()
+        second.restore_window_state("broken")
+        assert second.window_size == (920, 600)
+    finally:
+        asyncio.run(first.shutdown())
+        asyncio.run(second.shutdown())
 
 
 @pytest.mark.parametrize("placement", [None, {"display": []}, {

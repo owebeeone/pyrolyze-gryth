@@ -49,6 +49,13 @@ def run(path, phase):
     try:
         root.host.show()
         app = root.host.app
+        app.processEvents()
+        host.tick()
+        if phase == "restore":
+            # A title bar applied in the first tick moves the window on Windows.
+            window = root.windows[0]
+            window.move(window.x() + 2, window.y() - 2)
+            window.resize(window.width() + 2, window.height())
         for _ in range(5):
             app.processEvents()
             host.tick()

@@ -239,6 +239,7 @@ class Desktop(Persistence):
         show_tab_chooser=False,
         navigation=None,
         status_view=None,
+        window_icon=None,
         theme_wallpaper=None,
         roles=None,
         layout=None,
@@ -258,6 +259,8 @@ class Desktop(Persistence):
         self.show_tab_chooser = show_tab_chooser
         self.navigation = navigation or Navigation()
         self.status_view = status_view
+        # A component that renders a WindowIcon. Set it before mounting the desk.
+        self.window_icon = window_icon
         self.theme_wallpaper = theme_wallpaper
         self.roles = {"browser": "main", "crew": "side", **(roles or {})}
         self.initial_layout = layout or PaneGroup(("main", "side"), weights=(3, 2))
@@ -286,6 +289,7 @@ class Desktop(Persistence):
         self.document_id = None
         self.delivery = Delivery()
         self.window_size = None
+        self.track_window = False
         self.revision = self.serial = 0
         self.closed = self.stopping = self.debug = self.collapsed = False
         self.sidebar_width = 200

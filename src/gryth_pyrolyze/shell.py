@@ -383,6 +383,7 @@ class Shell:
         self.reload_message = ""
         self.restore_window = None
         self.restore_size = desk.window_size
+        self.restore_again = True
 
     @property
     def appearance(self):
@@ -899,7 +900,8 @@ class Shell:
             d.reduced.set(reduced)
             d.changed()
         d.delivery.drain()
-        if self.restore_window is not None or (d.store and hasattr(self.module, "window_size")):
+        if self.restore_window is not None or (
+                (d.store or d.track_window) and hasattr(self.module, "window_size")):
             bar = next((v for v in self.views.values() if v.kind == "bar"), None)
             if bar and (window := bar.window()) is not None:
                 if self.restore_window is not None:
@@ -909,7 +911,12 @@ class Shell:
                     saved = d.window_placement.get()
                     if not saved or not restore_qt_window(window, saved):
                         self.module.resize_window(window, *self.restore_size)
-                    self.restore_size = None
+                    # The views refreshed later in this tick can replace the window
+                    # frame, which moves the window. Correct that on the next tick.
+                    if self.restore_again:
+                        self.restore_again = False
+                    else:
+                        self.restore_size = None
                 else:
                     self.capture_window(window)
         if d.resetting:

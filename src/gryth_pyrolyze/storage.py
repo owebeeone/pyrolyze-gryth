@@ -67,14 +67,37 @@ class Persistence:
             document=self.document_id,
             selected=[self.sessions[r.selected].key for r in a.regions if r.selected],
         )
-        if self.store and self.window_size:
-            result["window_size"] = self.window_size
-            placement = self.window_placement.get()
-            if placement and self.window_size == (placement.bounds.width, placement.bounds.height):
-                result["window_placement"] = asdict(placement)
+        if self.store:
+            result.update(self.window_state())
         if not self.external:
             result["appearance"] = asdict(self.appearance.get())
         return result
+
+    def window_state(self):
+        """Return the main window's last normal size and placement as JSON data."""
+        if not self.window_size:
+            return {}
+        result = {"window_size": self.window_size}
+        placement = self.window_placement.get()
+        if placement and self.window_size == (placement.bounds.width, placement.bounds.height):
+            result["window_placement"] = asdict(placement)
+        return result
+
+    def restore_window_state(self, data):
+        """Track the main window and reopen it as saved. Call before mounting.
+
+        Use this when the application stores the window but not the whole session.
+        Invalid data is ignored.
+        """
+        self.track_window = True
+        size = data.get("window_size") if isinstance(data, dict) else None
+        if (isinstance(size, (list, tuple)) and len(size) == 2
+                and all(type(value) is int and value > 0 for value in size)):
+            self.window_size = tuple(size)
+            if self.backend == "qt6":
+                placement = WindowPlacement.from_dict(data.get("window_placement"))
+                if placement and self.window_size == (placement.bounds.width, placement.bounds.height):
+                    self.window_placement.set(placement)
 
     def restore(self, data):
         if self.sessions or data["version"] not in (1, 2) or len(data["tabs"]) > 256:
@@ -158,14 +181,8 @@ class Persistence:
         previous.dispose()
         self.pending_floats = [ids[k] for k, (_, r) in entries.items() if r["floating"]]
         self.sidebar_width = width
-        size = data.get("window_size")
-        if (self.store and isinstance(size, (list, tuple)) and len(size) == 2
-                and all(type(value) is int and value > 0 for value in size)):
-            self.window_size = tuple(size)
-            if self.backend == "qt6":
-                placement = WindowPlacement.from_dict(data.get("window_placement"))
-                if placement and self.window_size == (placement.bounds.width, placement.bounds.height):
-                    self.window_placement.set(placement)
+        if self.store:
+            self.restore_window_state(data)
         if not self.external:
             self.appearance.set(appearance)
 
