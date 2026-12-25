@@ -4,7 +4,9 @@ Install the `mcp` extra alongside the desired desktop provider. A desktop with
 no configuration has no service or MCP section. A configured desktop also
 starts off. Its standard Settings page can start and stop a local listener
 without restarting the application. The user's choice is not persisted.
-The SDK loads only when starting a service.
+The SDK loads only when starting a service. If it is missing, Settings names
+the `extra` to install. Set `help_url` in `MCPConfig` to an HTTPS page to add a
+button that opens your installation instructions.
 
 ## Application setup
 

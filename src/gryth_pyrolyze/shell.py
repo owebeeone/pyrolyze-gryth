@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from time import monotonic
+import webbrowser
 
 from pyrolyze.desktop import PanelItem as Item
 from pyrolyze.motion import LayoutMotion
@@ -112,8 +113,11 @@ def settings_form(tab, a, change, reset, read_only, reduced, image_status, regis
             Item("mcp", "heading", "Model Context Protocol"),
             Item("mcp-enabled", "check", config.label, d.mcp.toggle, enabled, not read_only and not busy),
             Item("mcp-status", "hint", message),
-            Item("mcp-scope", "hint", config.scope),
         ])
+        if d.mcp.setup_required and config.help_url:
+            result.append(Item("mcp-help", "button", "How to enable MCP...",
+                               partial(webbrowser.open, config.help_url)))
+        result.append(Item("mcp-scope", "hint", config.scope))
     result.append(Item("display", "heading", "Display"))
     for key, label, val, step, low, high in (
         ("zoom", "Scale", a.zoom, 0.05, 0.7, 1.5),

@@ -17,8 +17,11 @@ from gryth_pyrolyze.mcp import MCPConfig, create_server
 from gryth_pyrolyze.mcp_registry import discover, local_token, register
 
 
+HELP = "https://example.com/enable-mcp"
+
+
 def notes(directory):
-    config = MCPConfig(name="Notes", directory=directory, instance_name="Field notes",
+    config = MCPConfig(name="Notes", directory=directory, instance_name="Field notes", help_url=HELP,
                        scope="Clients can read the notebook label, inspect topology and change the theme.")
     desk = Desktop(backend="qt6", mcp=config)
     desk.workspace.set("Private notebook")
@@ -237,9 +240,17 @@ def settings(desk):
         switch = page.controls["mcp-enabled"]
         assert page.items["mcp-scope"].label == desk.mcp.config.scope
         assert not switch.isChecked()
+        assert "mcp-help" not in page.controls
+        from unittest.mock import patch
+        with patch.dict(sys.modules, {"mcp.server.fastmcp": None}), patch("webbrowser.open") as browser:
+            switch.click()
+            wait(lambda: "mcp-help" in page.controls)
+            page.controls["mcp-help"].click()
+            browser.assert_called_once_with(HELP)
         for _ in range(2):
             switch.click()
             wait(lambda: switch.isChecked() and switch.isEnabled() and not desk.mcp.status.get()[1])
+            assert "mcp-help" not in page.controls
             assert len(list(discover(desk.mcp.config.directory))) == 1
             switch.click()
             wait(lambda: not switch.isChecked() and switch.isEnabled() and desk.mcp.worker is None)

@@ -21,12 +21,15 @@ class MCPConfig:
     scope: str = "Connected clients can inspect GRIP topology and read or change the desktop theme."
     label: str = "Enable MCP for this desktop"
     extra: str = "pyrolyze-gryth"
+    help_url: str = ""
 
     def __post_init__(self):
         from .mcp_registry import validate_name
 
         validate_name(self.name)
         validate_name(self.instance_name)
+        if self.help_url and not self.help_url.startswith("https://"):
+            raise ValueError("MCP help URL must use HTTPS")
         object.__setattr__(self, "directory", Path(self.directory).absolute())
 
 
@@ -40,6 +43,7 @@ class DesktopMCP:
         self._token = ""
         self._installers = []
         self.stdio = self.enabled = self.closed = False
+        self.setup_required = False
         self.worker = None
         self.sessions = set()
         self.generation = 0
@@ -112,11 +116,13 @@ class DesktopMCP:
             self.status.set((False, False, "Invalid MCP token. Check the launch environment."))
             return False
         self.generation += 1
+        self.setup_required = False
         self.stdio = stdio
         stop = self._stop = Event()
         try:
             server = create_server(self.desk, http=not stdio)
         except ImportError:
+            self.setup_required = True
             self.status.set((False, False, f"Install the {self.config.extra} mcp extra to enable MCP."))
             return False
         except Exception:
