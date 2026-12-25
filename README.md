@@ -26,7 +26,8 @@ from gryth import ToolLink, discover, load
 from gryth_pyrolyze import Desktop, Navigation
 from gryth_pyrolyze.components import settings_plugin
 
-desk = Desktop(backend="qt6", navigation=Navigation("Notes"))
+desk = Desktop(backend="qt6")
+desk.configure_navigation(Navigation("Notes"))
 desk.add(settings_plugin)
 approved = {("gryth-example-outline", "outline", "0.1.0")}
 for identity in sorted(approved.intersection(discover())):

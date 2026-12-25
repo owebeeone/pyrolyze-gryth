@@ -118,11 +118,22 @@ class Plugin:
     commands: Mapping[str, Command] = field(default_factory=dict)
     root_taps: Callable = lambda keys: ()
     theme_colors: Mapping[str, ThemeColor] = field(default_factory=dict)
+    # Optional zero-argument status components keyed like Tool.views.
+    status_views: Mapping[str, Callable] = field(default_factory=dict)
+    # Each row outlet consumes a grip yielding a sequence of native PanelItems.
+    navigation: Grip | None = None
+    rail: Grip | None = None
+    window_icon: Callable | None = None
+    theme_wallpaper: Callable | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "tools", frozen(self.tools))
         object.__setattr__(self, "commands", frozen(self.commands))
         object.__setattr__(self, "theme_colors", frozen(self.theme_colors))
+        object.__setattr__(self, "status_views", frozen(self.status_views))
+
+    def status_for(self, backend):
+        return self.status_views.get(backend, self.status_views.get("*"))
 
 
 class Keys:
@@ -163,6 +174,9 @@ class Keys:
             "RESOLVED_MOTION",
             "IMAGE_STATUS",
             "MCP_STATUS",
+            "STATUS_VIEWS",
+            "WINDOW_ICON",
+            "THEME_WALLPAPER",
             "SET_APPEARANCE",
             "RESET_LAYOUT",
             "SELECTION",

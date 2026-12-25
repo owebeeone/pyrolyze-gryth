@@ -96,6 +96,71 @@ def assert_published(desk, key, expected):
         stop()
 
 
+def test_shell_mounts_follow_values_and_release_owners():
+    from gryth_pyrolyze import Navigation
+    from gryth_pyrolyze.components import missing
+    from gryth_pyrolyze.shell import Shell, Item
+
+    desk = Desktop(backend="qt6", can_access=lambda _: False)
+    try:
+        desk.configure_navigation(Navigation("Example", menu_only=True, overlay=True))
+        assert desk.workspace.get() == "Example"
+        with pytest.raises(ValueError, match="GRIP key"):
+            desk.add(lambda k: Plugin(k.plugin("test.invalid"), navigation=lambda: ()))
+        key = desk.keys.key("test.rows")
+        rows = create_atom_value_tap(key, initial=())
+        first = desk.add(lambda k: Plugin(k.plugin("test.first"), navigation=key,
+                                         root_taps=lambda _: (rows,), window_icon=missing,
+                                         theme_wallpaper=wallpaper))
+        assert_published(desk, desk.keys.WINDOW_ICON, missing)
+        assert_published(desk, desk.keys.THEME_WALLPAPER, wallpaper)
+        with pytest.raises(ValueError, match="duplicate window_icon"):
+            desk.add(lambda k: Plugin(k.plugin("test.other"), window_icon=missing))
+        shell = Shell(desk, None)
+        desk.stack.callback(shell.close)
+        assert shell.menu() == []
+        items = (Item("one", "heading", "First"),)
+        rows.set(items)
+        assert_published(desk, key, items)
+        assert shell.menu() == list(items) and shell.rail()[-1] == items[0]
+        with pytest.raises(ValueError, match="invalid document"):
+            desk.document("private")
+        asyncio.run(desk.remove(first))
+        assert shell.menu() == shell.launchers()
+        assert_published(desk, desk.keys.WINDOW_ICON, None)
+        assert_published(desk, desk.keys.THEME_WALLPAPER, None)
+        desk.add(lambda k: Plugin(k.plugin("test.other"), window_icon=missing,
+                                  rail=key, root_taps=lambda _: (create_atom_value_tap(key, initial=items),)))
+        assert_published(desk, key, items)
+        assert shell.rail()[-1] == items[0]
+    finally:
+        asyncio.run(desk.shutdown())
+
+
+def wallpaper(scheme):
+    return scheme
+
+
+def test_status_outlet_tracks_backend_and_plugin_lifetime():
+    from gryth_pyrolyze.components import missing, settings
+
+    desk = Desktop(backend="qt6")
+    try:
+        key = desk.keys.STATUS_VIEWS
+        assert_published(desk, key, ())
+        with pytest.raises(ValueError, match="status view"):
+            desk.add(lambda k: Plugin(k.plugin("test.invalid"), status_views={"qt6": lambda: None}))
+        desk.add(lambda k: Plugin(k.plugin("test.tk"), status_views={"tk": missing}))
+        reg = desk.add(lambda k: Plugin(k.plugin("test.first"),
+                                        status_views={"*": missing, "qt6": settings}))
+        desk.add(lambda k: Plugin(k.plugin("test.second"), status_views={"*": missing}))
+        assert_published(desk, key, (("test.first", settings), ("test.second", missing)))
+        asyncio.run(desk.remove(reg))
+        assert_published(desk, key, (("test.second", missing),))
+    finally:
+        asyncio.run(desk.shutdown())
+
+
 def test_preferences_publish_independent_values_and_resolved_motion():
     d = Desktop()
     try:

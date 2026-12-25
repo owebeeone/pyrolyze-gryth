@@ -13,7 +13,8 @@ from gryth_pyrolyze import Desktop, Navigation
 from gryth_pyrolyze.components import settings_plugin, welcome_plugin
 from pyrolyze.magic_tabs import Rejected
 
-desk = Desktop(backend="qt6", navigation=Navigation("Notes"))
+desk = Desktop(backend="qt6")
+desk.configure_navigation(Navigation("Notes"))
 try:
     desk.add(welcome_plugin)
     desk.add(settings_plugin)
@@ -41,7 +42,34 @@ For installed extensions, substitute the [approved discovery loop](plugins.md#ch
 | Gryth | Register tools and commands, allocate a GRIP context per instance, connect data sources, provide floating captions and manage session state. |
 | PyRolyze | Provide Magic Tabs and the reactive component tree. The selected desktop adapter implements native controls, drawing, input and the event loop. |
 
-Use `Navigation(brand="Notes", menu_only=True)` for a compact menu. Supply application commands through the navigation callbacks. Developer access defaults to disabled. Keep app-specific status content in the provider's supported `status_view` slot. Subscribe to data in the view so native widgets can be replaced safely.
+Choose the shell before mounting with `desk.configure_navigation(Navigation("Notes", menu_only=True))`. Developer access defaults to disabled. `desk.enable_tab_chooser()` enables tab menus across layout resets. Use `desk.set_default_theme("gyldan")` before restoring internal appearance preferences.
+
+### Contribute live content
+
+`Plugin.navigation` and `Plugin.rail` take GRIP keys for sequences of `PanelItem` values. The shell concatenates contributions in registration order. An empty sequence hides the stock entries. Set `include_launchers=True` on `Navigation` to append standard launchers to custom menu rows.
+
+```python
+from grip_core import create_function_tap
+from gryth import Plugin
+from pyrolyze.desktop import PanelItem
+
+def notes_menu(keys):
+    rows = keys.key("notes.menu")
+
+    def compute(args):
+        name = args.get_home_param(keys.DOCUMENT) or "No document"
+        return {rows: (PanelItem("notes.current", "heading", name),)}
+
+    return Plugin(keys.plugin("notes.navigation"), navigation=rows,
+                  root_taps=lambda _: (create_function_tap(
+                      provides=[rows], home_param_grips=[keys.DOCUMENT], compute=compute),))
+
+registration = desk.add(notes_menu)
+```
+
+`await desk.remove(registration)` withdraws the rows and releases subscriptions and taps. Removing the last owner restores stock entries. Bind individual actions to buttons and keep access checks in the action implementation.
+
+Use `Plugin.status_views` for zero-argument transformed components keyed by backend or `"*"`. Each subscribes to its own grips. One plugin can own the `window_icon` component and one can supply `theme_wallpaper(scheme)`. Removing either owner restores the built-in fallback. User-selected wallpaper takes precedence.
 
 On Qt 6 and Tk, add `overlay=True` to that navigation configuration to make
 the title button slide the original navigation panel over the content.
@@ -54,18 +82,18 @@ without removing the tool or command from the registry.
 
 ## Choose where tools open
 
-The default desk has **main** and **side** panes weighted 3 to 2. The browser role targets main and the crew role targets side. Settings uses crew. To place browsers on the left and Settings on the right, pass these options when building the desktop.
+The default desk has **main** and **side** panes weighted 3 to 2. The browser role targets main and the crew role targets side. Settings uses crew. To place browsers on the left and Settings on the right, configure routing before opening or restoring tabs.
 
 ```python
 from pyrolyze.magic_tabs import PaneGroup
 
-options = dict(
-    layout=PaneGroup(("catalog", "main", "details"), weights=(1, 3, 2)),
-    roles={"browser": "catalog", "crew": "details"},
-)
+desk = Desktop(backend="qt6", layout=PaneGroup(("catalog", "main", "details"), weights=(1, 3, 2)))
+desk.pane("catalog", roles=("browser",))
+desk.pane("details", roles=("crew",))
+desk.pane("compare", expand=lambda layout: PaneGroup((layout, "compare")))
 ```
 
-Use `Desktop(backend="qt6", **options)`. A layout must include main. A missing preferred region falls back to main unless the application supplies a matching expansion function in `lazy_panes`. For one explicit destination use `desk.open(link, region="details")`. The application chooses the initial arrangement. Users can move views afterwards.
+A layout must include main. A missing preferred region falls back to main unless the application supplies a matching expansion function through `desk.pane`. For one explicit destination use `desk.open(link, region="details")`. The application chooses the initial arrangement. Users can move views afterwards.
 
 ## Focus an existing tool
 

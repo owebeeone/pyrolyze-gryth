@@ -16,7 +16,8 @@ def example(backend, *, snapshot=None, **options):
         desk.open(ToolLink("welcome"))
         desk.settings()
 
-    desk = Desktop(backend=backend, navigation=Navigation(allow_debug=True), **options)
+    desk = Desktop(backend=backend, **options)
+    desk.configure_navigation(Navigation(allow_debug=True))
     desk.workspace.set("Field notes")
     for plugin in (welcome_plugin, settings_plugin, help_plugin, outline.plugin, inspector.plugin):
         desk.add(plugin)

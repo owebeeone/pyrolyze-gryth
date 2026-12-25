@@ -4,7 +4,7 @@
 """Mount transformed plugin content using the tab's long-lived matching context."""
 
 from grip_pyrolyze import GRIP_CONTEXT_KEY, use_grip
-from pyrolyze.api import ComponentRef, app_context_override, pyrolyze, use_effect, use_memo, use_state
+from pyrolyze.api import ComponentRef, app_context_override, keyed, pyrolyze, use_effect, use_memo, use_state
 from pyrolyze.magic_tabs import Arrangement, Workbench, WorkbenchView
 from pyrolyze.motion import MOTION_POLICY
 from pyrolyze.windows import WindowRoot
@@ -19,10 +19,20 @@ from .shell import Mount, settings_form
 @pyrolyze
 def app(desktop, surface: ComponentRef[[Workbench, Arrangement]]):
     board = use_grip(desktop.board_key)
+    icon = use_grip(desktop.keys.WINDOW_ICON)
     motion = use_grip(desktop.keys.RESOLVED_MOTION)
     with app_context_override[MOTION_POLICY](motion):
         with WindowRoot():
-            WorkbenchView(board, surface, desktop.window_icon)
+            WorkbenchView(board, surface, icon)
+
+
+@pyrolyze
+def StatusOutlet(desktop):
+    """Each plugin owns its status component and subscribes to its own inputs."""
+    views = use_grip(desktop.keys.STATUS_VIEWS)
+    for entry in keyed(views, key=lambda item: item[0]):
+        body: ComponentRef[[]] = entry[1]
+        body()
 
 
 @pyrolyze

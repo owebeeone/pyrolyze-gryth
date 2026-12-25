@@ -368,6 +368,8 @@ class Shell:
         self.image = None
         self.url = None
         self.image_version = 0
+        self.wallpaper_provider = desk.main.get_or_create_consumer(desk.keys.THEME_WALLPAPER)
+        desk.stack.callback(self.wallpaper_provider.subscribe_priority(self._wallpaper_changed))
         self.future = None
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="wallpaper")
         self.due = 0
@@ -607,13 +609,24 @@ class Shell:
         finally:
             self.modal = False
 
+    def _rows(self, slot):
+        """None selects stock UI. An empty contributed sequence hides it."""
+        rows = None
+        for reg in self.desk.plugins.values():
+            if reg.retiring or slot not in reg.row_readers:
+                continue
+            if rows is None:
+                rows = []
+            rows.extend(reg.row_readers[slot].get() or ())
+        return rows
+
     def menu(self):
         d = self.desk
-        actions = (
-            list(d.navigation.navigation(d))
-            if d.navigation.navigation and not self.expanded()
-            else self.launchers()
-        )
+        actions = None if self.expanded() else self._rows("navigation")
+        if actions is None:
+            actions = self.launchers()
+        elif d.navigation.include_launchers:
+            actions.extend(self.launchers())
         if self.menu_only:
             return actions
         actions = [i for i in actions if i.id != "gryth.settings"]
@@ -713,7 +726,8 @@ class Shell:
 
     def rail(self):
         d = self.desk
-        if not self.expanded() and d.navigation.navigation and not self.navigation_overlay:
+        navigation = None if self.expanded() else self._rows("navigation")
+        if navigation is not None and not self.navigation_overlay:
             return []
         rows = [
             Item(
@@ -736,10 +750,11 @@ class Shell:
             )
         if d.collapsed and not self.navigation_overlay:
             return rows
-        if self.navigation_overlay and d.navigation.navigation and not self.expanded():
-            return rows + list(d.navigation.navigation(d))
-        if d.navigation.content and not self.expanded():
-            return rows + list(d.navigation.content(d))
+        if self.navigation_overlay and navigation is not None:
+            return rows + navigation + (self.launchers() if d.navigation.include_launchers else [])
+        content = None if self.expanded() else self._rows("rail")
+        if content is not None:
+            return rows + content
         rows.extend(self.actions())
         rows.extend(self.launchers(include_settings=False))
         rows.append(Item("windows", "heading", "Windows"))
@@ -838,11 +853,15 @@ class Shell:
 
         return unbind
 
+    def _wallpaper_changed(self, _):
+        self.image_version += 1
+        self.desk.changed()
+
     def wallpaper(self):
         a = self.desk.appearance.get()
         if self.image is not None:
             return self.image
-        provider = self.desk.theme_wallpaper or landscape
+        provider = self.wallpaper_provider.get() or landscape
         return provider(a.palette.scheme) if a.themed else None
 
     @property

@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import asdict, dataclass, replace
+from dataclasses import KW_ONLY, asdict, dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
-from grip_core import GripRegistry, Grok, create_function_tap
+from grip_core import Grip, GripRegistry, Grok, create_function_tap
 from grip_core import create_atom_value_tap as atom
 from grip_pyrolyze import install_grip_session
 from pyrolyze.desktop import DEFAULT_DESKTOP_BACKEND, load_desktop_backend
@@ -25,8 +24,8 @@ from .storage import Persistence
 @dataclass(frozen=True)
 class Navigation:
     brand: str = "Gryth"
-    content: Callable | None = None
-    navigation: Callable | None = None
+    _: KW_ONLY
+    include_launchers: bool = False
     allow_debug: bool = False
     menu_only: bool = False
     overlay: bool = False
@@ -37,6 +36,7 @@ class Navigation:
 class Registration:
     plugin: Plugin
     resources: ExitStack
+    row_readers: dict
     retiring: bool = False
 
 
@@ -236,15 +236,7 @@ class Desktop(Persistence):
         grok=None,
         *,
         backend=DEFAULT_DESKTOP_BACKEND,
-        show_tab_chooser=False,
-        navigation=None,
-        status_view=None,
-        window_icon=None,
-        theme_wallpaper=None,
-        roles=None,
         layout=None,
-        lazy_panes=None,
-        default_theme="light",
         store=None,
         appearance=None,
         read_only=False,
@@ -256,16 +248,12 @@ class Desktop(Persistence):
         if not isinstance(backend, str) or not backend.isidentifier():
             raise ValueError("unknown backend")
         self.backend = backend
-        self.show_tab_chooser = show_tab_chooser
-        self.navigation = navigation or Navigation()
-        self.status_view = status_view
-        # A component that renders a WindowIcon. Set it before mounting the desk.
-        self.window_icon = window_icon
-        self.theme_wallpaper = theme_wallpaper
-        self.roles = {"browser": "main", "crew": "side", **(roles or {})}
+        self.show_tab_chooser = False
+        self.navigation = Navigation()
+        self.roles = {"browser": "main", "crew": "side"}
         self.initial_layout = layout or PaneGroup(("main", "side"), weights=(3, 2))
-        self.lazy_panes = dict(lazy_panes or {})
-        self.default_appearance = Appearance().change(theme=default_theme)
+        self.lazy_panes = {}
+        self.default_appearance = Appearance().change(theme="light")
         self.owns_grok = grok is None
         self.grok = grok or Grok(GripRegistry())
         self.uid = uuid4().hex
@@ -347,6 +335,14 @@ class Desktop(Persistence):
             })
             derive(k.APPEARANCE, list(fields.values()),
                    lambda *values: Appearance(**dict(zip(fields, values))))
+        for grip, slot in ((k.WINDOW_ICON, "window_icon"), (k.THEME_WALLPAPER, "theme_wallpaper")):
+            derive(grip, [k.REGISTRY], lambda plugins, slot=slot: next(
+                (item for p in plugins.values() if (item := getattr(p, slot)) is not None), None
+            ))
+        derive(k.STATUS_VIEWS, [k.REGISTRY], lambda plugins: tuple(
+            (key.name, view) for key, plugin in plugins.items()
+            if (view := plugin.status_for(backend)) is not None
+        ))
         derive(k.THEME_COLORS, [k.REGISTRY, k.THEME, k.COLOR_OVERRIDES], resolve_colors)
         derive(k.PALETTE, [k.THEME], lambda theme: THEMES[theme])
         derive(k.RESOLVED_MOTION, [k.ANIMATIONS, self.reduced_key],
@@ -397,6 +393,35 @@ class Desktop(Persistence):
             main_home_context=self.home,
         )
 
+    def configure_navigation(self, navigation: Navigation):
+        """Choose native shell structure before mount. Plugins own the live rows."""
+        if self.host is not None:
+            raise RuntimeError("configure navigation before mount")
+        if self.workspace.get() == self.navigation.brand:
+            self.workspace.set(navigation.brand)
+        self.navigation = navigation
+
+    def pane(self, region, *, roles=(), expand=None):
+        """Route roles to a region and optionally create it on first use."""
+        if self.host is not None or self.sessions:
+            raise RuntimeError("configure panes before opening tabs")
+        if expand is not None:
+            if not callable(expand) or region in self.lazy_panes:
+                raise ValueError("invalid or duplicate pane expansion")
+            self.lazy_panes[region] = expand
+        self.roles.update(dict.fromkeys(roles, region))
+
+    def set_default_theme(self, theme):
+        if self.external or self.host is not None:
+            raise RuntimeError("set the internal theme before mounting")
+        self.default_appearance = self.default_appearance.change(theme=theme)
+        self.appearance.set(self.appearance.get().change(theme=theme))
+
+    def enable_tab_chooser(self):
+        if self.host is not None:
+            raise RuntimeError("enable the chooser before mounting")
+        self.show_tab_chooser = self.workbench.show_tab_chooser = True
+
     def add(self, factory):
         if self.stopping:
             raise ValueError("desktop closing")
@@ -409,6 +434,21 @@ class Desktop(Persistence):
         ):
             raise ValueError("invalid or duplicate plugin")
         validate_colors(plugin)
+        outlets = {"navigation": plugin.navigation, "rail": plugin.rail}
+        for slot, key in outlets.items():
+            if key is not None and not isinstance(key, Grip):
+                raise ValueError(slot + " requires a GRIP key")
+        for slot in ("window_icon", "theme_wallpaper"):
+            item = getattr(plugin, slot)
+            if item is None:
+                continue
+            if not callable(item) or (slot == "window_icon" and not hasattr(item, "_pyrolyze_meta")):
+                raise ValueError("invalid " + slot)
+            if any(getattr(r.plugin, slot) is not None for r in self.plugins.values()):
+                raise ValueError("duplicate " + slot)
+        status = plugin.status_for(self.backend)
+        if status is not None and not hasattr(status, "_pyrolyze_meta"):
+            raise ValueError("missing transformed status view for " + self.backend)
         for collection, defs in (
             ("tools", plugin.tools),
             ("commands", plugin.commands),
@@ -452,7 +492,13 @@ class Desktop(Persistence):
         with ExitStack() as undo:
             for tap in plugin.root_taps(self.keys):
                 register(undo, self.home, tap)
-            reg = Registration(plugin, undo.pop_all())
+            readers = {}
+            for slot, key in outlets.items():
+                if key is not None:
+                    reader = self.main.get_or_create_consumer(key)
+                    undo.callback(reader.subscribe_priority(lambda _: self.changed()))
+                    readers[slot] = reader
+            reg = Registration(plugin, undo.pop_all(), readers)
         self.plugins[plugin.key] = reg
         self.publish()
         return reg
@@ -801,10 +847,11 @@ class Desktop(Persistence):
         self.quit()
 
     def mount(self):
-        from .components import app
+        from .components import StatusOutlet, app
         from .shell import Shell
 
         module = load_desktop_backend(self.backend)
+        self.status_view = StatusOutlet
         self.host = Shell(self, module)
         return module.mount_root(
             app, self, module.surface, configure_store=self.configure

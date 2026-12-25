@@ -21,11 +21,14 @@ def test_navigation_overlay(backend):
 def scenario(backend):
     import asyncio
     import time
+    from grip_core import create_atom_value_tap
+    from pyrolyze.desktop import PanelItem
     from gryth import Command, Plugin, ToolLink
     from gryth_pyrolyze import Desktop, Navigation
     from gryth_pyrolyze.components import settings_plugin, welcome_plugin
 
-    desk = Desktop(backend=backend, navigation=Navigation(
+    desk = Desktop(backend=backend)
+    desk.configure_navigation(Navigation(
         "Overlay", menu_only=True, overlay=True, hidden_tools=("gryth.welcome",),
     ))
     desk.add(settings_plugin)
@@ -84,6 +87,17 @@ def scenario(backend):
         assert "tools" not in rail.items  # No empty section after hiding the duplicate launcher.
         assert rail.items["panes"].kind == "heading" and rail.items["panes"].action is None
         assert rail.items["commands"].kind == "heading" and rail.items["commands"].action is None
+        key = desk.keys.key("test.navigation")
+        rows = create_atom_value_tap(key, initial=(PanelItem("app", "heading", "First"),))
+        registration = desk.add(lambda k: Plugin(k.plugin("test.menu"), navigation=key,
+                                                 root_taps=lambda _: (rows,)))
+        until(lambda: "app" in rail.items)
+        assert rail.items["app"].label == "First" and "settings" not in rail.items
+        rows.set((PanelItem("app", "heading", "Edited"),))
+        until(lambda: rail.items["app"].label == "Edited")
+        asyncio.run(desk.remove(registration))
+        until(lambda: "settings" in rail.items and "app" not in rail.items)
+        assert width(page) == original_width
         rail.invoke("settings")
         until(lambda: not host.overlay_open and host.overlay_width() == 0)
         assert any(tab.tool_id == "gryth.settings" for tab in desk.sessions.values())

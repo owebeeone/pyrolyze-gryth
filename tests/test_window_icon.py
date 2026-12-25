@@ -40,8 +40,11 @@ from gryth_pyrolyze.components import welcome_plugin
 from desk_icon import icon
 
 shown = sys.argv[3] == "icon"
-desk = Desktop(backend=backend, window_icon=icon if shown else None,
-               navigation=Navigation("Testing", menu_only=True, overlay=True))
+from gryth import Plugin
+desk = Desktop(backend=backend)
+desk.configure_navigation(Navigation("Testing", menu_only=True, overlay=True))
+if shown:
+    desk.add(lambda k: Plugin(k.plugin("test.brand"), window_icon=icon))
 desk.add(welcome_plugin)
 root = desk.mount()
 try:
