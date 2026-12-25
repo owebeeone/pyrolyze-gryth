@@ -231,6 +231,9 @@ class _Preferences:
 
 
 class Desktop(Persistence):
+    # Add a constructor parameter only for a clear construction-time need,
+    # such as an essential dependency. Prefer reactive plugin mounts for live
+    # content and dedicated configuration methods for other setup.
     def __init__(
         self,
         grok=None,
