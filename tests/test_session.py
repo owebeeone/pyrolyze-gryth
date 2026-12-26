@@ -100,6 +100,7 @@ def test_shell_mounts_follow_values_and_release_owners():
     from gryth_pyrolyze import Navigation
     from gryth_pyrolyze.components import missing
     from gryth_pyrolyze.shell import Shell, Item
+    from pyrolyze.windows import child_windows
 
     desk = Desktop(backend="qt6", can_access=lambda _: False)
     try:
@@ -107,15 +108,19 @@ def test_shell_mounts_follow_values_and_release_owners():
         assert desk.workspace.get() == "Example"
         with pytest.raises(ValueError, match="GRIP key"):
             desk.add(lambda k: Plugin(k.plugin("test.invalid"), navigation=lambda: ()))
+        with pytest.raises(ValueError, match="named window mount"):
+            desk.add(lambda k: Plugin(k.plugin("test.invalid"), window_mounts={"tab": missing}))
+        with pytest.raises(ValueError, match="transformed window"):
+            desk.add(lambda k: Plugin(k.plugin("test.invalid"), window_mounts={child_windows: lambda: None}))
         key = desk.keys.key("test.rows")
         rows = create_atom_value_tap(key, initial=())
         first = desk.add(lambda k: Plugin(k.plugin("test.first"), navigation=key,
-                                         root_taps=lambda _: (rows,), window_icon=missing,
+                                         root_taps=lambda _: (rows,), window_mounts={child_windows: missing},
                                          theme_wallpaper=wallpaper))
-        assert_published(desk, desk.keys.WINDOW_ICON, missing)
+        assert_published(desk, desk.keys.WINDOW_MOUNTS, ((child_windows, missing),))
         assert_published(desk, desk.keys.THEME_WALLPAPER, wallpaper)
-        with pytest.raises(ValueError, match="duplicate window_icon"):
-            desk.add(lambda k: Plugin(k.plugin("test.other"), window_icon=missing))
+        with pytest.raises(ValueError, match="duplicate window mount"):
+            desk.add(lambda k: Plugin(k.plugin("test.other"), window_mounts={child_windows: missing}))
         shell = Shell(desk, None)
         desk.stack.callback(shell.close)
         assert shell.menu() == []
@@ -127,9 +132,9 @@ def test_shell_mounts_follow_values_and_release_owners():
             desk.document("private")
         asyncio.run(desk.remove(first))
         assert shell.menu() == shell.launchers()
-        assert_published(desk, desk.keys.WINDOW_ICON, None)
+        assert_published(desk, desk.keys.WINDOW_MOUNTS, ())
         assert_published(desk, desk.keys.THEME_WALLPAPER, None)
-        desk.add(lambda k: Plugin(k.plugin("test.other"), window_icon=missing,
+        desk.add(lambda k: Plugin(k.plugin("test.other"), window_mounts={child_windows: missing},
                                   rail=key, root_taps=lambda _: (create_atom_value_tap(key, initial=items),)))
         assert_published(desk, key, items)
         assert shell.rail()[-1] == items[0]

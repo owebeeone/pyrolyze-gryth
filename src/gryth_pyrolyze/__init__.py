@@ -11,6 +11,7 @@ from uuid import uuid4
 from grip_core import Grip, GripRegistry, Grok, create_function_tap
 from grip_core import create_atom_value_tap as atom
 from grip_pyrolyze import install_grip_session
+from pyrolyze.api import MountSelector
 from pyrolyze.desktop import DEFAULT_DESKTOP_BACKEND, load_desktop_backend
 from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, TabBinding, Workbench
 
@@ -338,10 +339,12 @@ class Desktop(Persistence):
             })
             derive(k.APPEARANCE, list(fields.values()),
                    lambda *values: Appearance(**dict(zip(fields, values))))
-        for grip, slot in ((k.WINDOW_ICON, "window_icon"), (k.THEME_WALLPAPER, "theme_wallpaper")):
-            derive(grip, [k.REGISTRY], lambda plugins, slot=slot: next(
-                (item for p in plugins.values() if (item := getattr(p, slot)) is not None), None
-            ))
+        derive(k.WINDOW_MOUNTS, [k.REGISTRY], lambda plugins: tuple(
+            entry for plugin in plugins.values() for entry in plugin.window_mounts.items()
+        ))
+        derive(k.THEME_WALLPAPER, [k.REGISTRY], lambda plugins: next(
+            (p.theme_wallpaper for p in plugins.values() if p.theme_wallpaper is not None), None
+        ))
         derive(k.STATUS_VIEWS, [k.REGISTRY], lambda plugins: tuple(
             (key.name, view) for key, plugin in plugins.items()
             if (view := plugin.status_for(backend)) is not None
@@ -441,14 +444,18 @@ class Desktop(Persistence):
         for slot, key in outlets.items():
             if key is not None and not isinstance(key, Grip):
                 raise ValueError(slot + " requires a GRIP key")
-        for slot in ("window_icon", "theme_wallpaper"):
-            item = getattr(plugin, slot)
-            if item is None:
-                continue
-            if not callable(item) or (slot == "window_icon" and not hasattr(item, "_pyrolyze_meta")):
-                raise ValueError("invalid " + slot)
-            if any(getattr(r.plugin, slot) is not None for r in self.plugins.values()):
-                raise ValueError("duplicate " + slot)
+        if plugin.theme_wallpaper is not None:
+            if not callable(plugin.theme_wallpaper):
+                raise ValueError("invalid theme_wallpaper")
+            if any(r.plugin.theme_wallpaper is not None for r in self.plugins.values()):
+                raise ValueError("duplicate theme_wallpaper")
+        for selector, view in plugin.window_mounts.items():
+            if not isinstance(selector, MountSelector) or selector.kind != "named":
+                raise ValueError("expected a named window mount")
+            if not hasattr(view, "_pyrolyze_meta"):
+                raise ValueError("missing transformed window contribution")
+            if any(selector in r.plugin.window_mounts for r in self.plugins.values()):
+                raise ValueError("duplicate window mount")
         status = plugin.status_for(self.backend)
         if status is not None and not hasattr(status, "_pyrolyze_meta"):
             raise ValueError("missing transformed status view for " + self.backend)

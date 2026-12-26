@@ -19,11 +19,11 @@ from .shell import Mount, settings_form
 @pyrolyze
 def app(desktop, surface: ComponentRef[[Workbench, Arrangement]]):
     board = use_grip(desktop.board_key)
-    icon = use_grip(desktop.keys.WINDOW_ICON)
+    window_mounts = use_grip(desktop.keys.WINDOW_MOUNTS)
     motion = use_grip(desktop.keys.RESOLVED_MOTION)
     with app_context_override[MOTION_POLICY](motion):
         with WindowRoot():
-            WorkbenchView(board, surface, icon)
+            WorkbenchView(board, surface, window_mounts=window_mounts or ())
 
 
 @pyrolyze

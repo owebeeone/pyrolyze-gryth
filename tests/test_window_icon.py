@@ -13,11 +13,18 @@ def test_window_icon_component_reaches_the_native_window(backend, shown, tmp_pat
     pytest.importorskip("pyrolyze_" + backend) if backend != "appkit" else pytest.importorskip("AppKit")
     (tmp_path / "desk_icon.py").write_text(f'''#@pyrolyze
 from pyrolyze.api import pyrolyze
-from pyrolyze.windows import WindowIcon
+from pyrolyze.windows import Window, WindowIcon
 
 @pyrolyze
 def icon():
     WindowIcon(({str(tmp_path / "icon.png")!r},))
+
+events = []
+
+@pyrolyze
+def helper():
+    Window("Help", on_mount=lambda w: events.append("mounted"),
+           on_unmount=lambda w: events.append("unmounted"))
 ''')
     result = subprocess.run(
         [sys.executable, "-c", _SCRIPT, str(tmp_path), backend, shown],
@@ -37,14 +44,15 @@ sys.path.insert(0, folder)
 import pyrolyze
 from gryth_pyrolyze import Desktop, Navigation
 from gryth_pyrolyze.components import welcome_plugin
-from desk_icon import icon
+from desk_icon import icon as brand, helper, events
+from pyrolyze.windows import child_windows, window_icon
 
 shown = sys.argv[3] == "icon"
 from gryth import Plugin
 desk = Desktop(backend=backend)
 desk.configure_navigation(Navigation("Testing", menu_only=True, overlay=True))
 if shown:
-    desk.add(lambda k: Plugin(k.plugin("test.brand"), window_icon=icon))
+    owner = desk.add(lambda k: Plugin(k.plugin("test.brand"), window_mounts={window_icon: brand}))
 desk.add(welcome_plugin)
 root = desk.mount()
 try:
@@ -95,6 +103,34 @@ try:
     elif shown:
         import AppKit
         assert AppKit.NSApplication.sharedApplication().applicationIconImage().size().width == 32
+    if shown and backend in ("qt6", "tk"):
+        import asyncio
+        import time
+
+        def flush():
+            for _ in range(20):
+                desk.host.tick()
+                if backend == "qt6":
+                    QTest.qWait(10)
+                else:
+                    window.update()
+                    time.sleep(0.01)
+
+        # A second selector can mount and retire independently on the same window.
+        other = desk.add(lambda k: Plugin(k.plugin("test.help"), window_mounts={child_windows: helper}))
+        flush()
+        assert events == ["mounted"], events
+        asyncio.run(desk.remove(owner))
+        flush()
+        assert root.windows[0] is window
+        if backend == "qt6":
+            assert window.windowIcon().isNull() and button.icon().isNull()
+        else:
+            assert not window._icon and not button.cget("image")
+        assert events == ["mounted"], events
+        asyncio.run(desk.remove(other))
+        flush()
+        assert events == ["mounted", "unmounted"], events
 finally:
     desk.host.close()
     root.close()

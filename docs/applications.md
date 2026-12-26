@@ -69,7 +69,9 @@ registration = desk.add(notes_menu)
 
 `await desk.remove(registration)` withdraws the rows and releases subscriptions and taps. Removing the last owner restores stock entries. Bind individual actions to buttons and keep access checks in the action implementation.
 
-Use `Plugin.status_views` for zero-argument transformed components keyed by backend or `"*"`. Each subscribes to its own grips. One plugin can own the `window_icon` component and one can supply `theme_wallpaper(scheme)`. Removing either owner restores the built-in fallback. User-selected wallpaper takes precedence.
+Use `Plugin.status_views` for zero-argument transformed components keyed by backend or `"*"`. Each subscribes to its own grips. Use `Plugin.window_mounts` to map named PyRolyze window selectors to zero-argument transformed components. Workbench renders these on the native main window alongside its tab mounts. Each selector has one plugin owner. Removing the plugin withdraws its contribution without replacing the window. Floating tabs remain provider-owned.
+
+A plugin may supply `theme_wallpaper(scheme)`. Removing its owner restores the built-in fallback. User-selected wallpaper takes precedence.
 
 On Qt 6 and Tk, add `overlay=True` to that navigation configuration to make
 the title button slide the original navigation panel over the content.

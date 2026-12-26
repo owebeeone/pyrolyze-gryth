@@ -123,7 +123,7 @@ class Plugin:
     # Each row outlet consumes a grip yielding a sequence of native PanelItems.
     navigation: Grip | None = None
     rail: Grip | None = None
-    window_icon: Callable | None = None
+    window_mounts: Mapping[object, Callable] = field(default_factory=dict)
     theme_wallpaper: Callable | None = None
 
     def __post_init__(self):
@@ -131,6 +131,7 @@ class Plugin:
         object.__setattr__(self, "commands", frozen(self.commands))
         object.__setattr__(self, "theme_colors", frozen(self.theme_colors))
         object.__setattr__(self, "status_views", frozen(self.status_views))
+        object.__setattr__(self, "window_mounts", frozen(self.window_mounts))
 
     def status_for(self, backend):
         return self.status_views.get(backend, self.status_views.get("*"))
@@ -175,7 +176,7 @@ class Keys:
             "IMAGE_STATUS",
             "MCP_STATUS",
             "STATUS_VIEWS",
-            "WINDOW_ICON",
+            "WINDOW_MOUNTS",
             "THEME_WALLPAPER",
             "SET_APPEARANCE",
             "RESET_LAYOUT",
