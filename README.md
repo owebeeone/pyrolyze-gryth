@@ -87,7 +87,7 @@ Calling `deliver` queues the callback for the desktop event loop, including when
 
 ### Restore window placement
 
-Use `Desktop(backend="qt6", store=path)` with a stable session file. Register the plugins, call `desk.load()` before mounting and open the initial tools only if loading returns false. Call `desk.save()` before teardown as above. Gryth tracks the last visible normal main window. It does not reopen minimized, maximized or full screen.
+Create the desktop, then attach `SessionStore(desk, path)` from `gryth_pyrolyze.storage` with a stable session file. Register the plugins, call `desk.load()` before mounting and open the initial tools only if loading returns false. Call `desk.save()` before teardown as above. Gryth tracks the last visible normal main window. It does not reopen minimized, maximized or full screen.
 
 Qt 6 matches the display by serial number, then name, then overlap with the saved window, with the window's current display as fallback. It preserves the client size in logical pixels and maps the frame origin relative to the available work area. A smaller area can shrink the window. Display identifiers can be missing or duplicated. Native minimum sizes and compositor restrictions (especially Wayland) can limit placement.
 

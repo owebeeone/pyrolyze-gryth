@@ -13,7 +13,7 @@ import pytest
 
 from gryth import Plugin
 from gryth_pyrolyze import Desktop
-from gryth_pyrolyze.mcp import MCPConfig, create_server
+from gryth_pyrolyze.mcp import DesktopMCP, MCPConfig, create_server
 from gryth_pyrolyze.mcp_registry import discover, local_token, register
 
 
@@ -23,7 +23,8 @@ HELP = "https://example.com/enable-mcp"
 def notes(directory):
     config = MCPConfig(name="Notes", directory=directory, instance_name="Field notes", help_url=HELP,
                        scope="Clients can read the notebook label, inspect topology and change the theme.")
-    desk = Desktop(backend="qt6", mcp=config)
+    desk = Desktop(backend="qt6")
+    DesktopMCP(desk, config)
     desk.workspace.set("Private notebook")
     owner = desk.add(lambda keys: Plugin(keys.plugin("notes.labels")))
     thread = get_ident()

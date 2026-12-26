@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from time import monotonic
@@ -14,7 +13,7 @@ from pyrolyze.motion import LayoutMotion
 
 from gryth import ToolLink
 
-from .appearance import ANIMATIONS, THEMES, Wallpaper, download, landscape, swatch, valid_color
+from .appearance import ANIMATIONS, THEMES, Wallpaper, landscape, swatch, valid_color
 from .color_picker import ColorEntry, pick_color
 from .geometry import capture_qt_window, restore_qt_window
 from .scrollbar import Scrollbar
@@ -209,7 +208,8 @@ def settings_form(tab, a, change, reset, read_only, reduced, image_status, regis
         result.append(Item("plugin-colors", "heading", "Plugin colors · " + a.palette.label))
         result.extend(colors)
     url_hint = "One wide image across the desk. A custom HTTPS image overrides the theme wallpaper."
-    if not d.image_hosts:
+    approved = d.downloads and d.downloads.image_hosts
+    if not approved:
         url_hint += "  Custom images require an approved host."
     result.extend(
         [
@@ -229,7 +229,7 @@ def settings_form(tab, a, change, reset, read_only, reduced, image_status, regis
                 "https://… custom image URL (overrides the theme wallpaper)",
                 lambda url: change(wallpaper=url.strip()),
                 a.wallpaper,
-                allowed and bool(d.image_hosts or a.wallpaper),
+                allowed and bool(approved or a.wallpaper),
             ),
         ]
     )
@@ -365,14 +365,9 @@ class Shell:
         self._rail_transition: _RailTransition | None = None
         self.overlay_open = False
         self._overlay_transition: _RailTransition | None = None
-        self.image = None
-        self.url = None
         self.image_version = 0
         self.wallpaper_provider = desk.main.get_or_create_consumer(desk.keys.THEME_WALLPAPER)
         desk.stack.callback(self.wallpaper_provider.subscribe_priority(self._wallpaper_changed))
-        self.future = None
-        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="wallpaper")
-        self.due = 0
         self.updated = None
         self.save_after = None
         self.alive = True
@@ -859,8 +854,8 @@ class Shell:
 
     def wallpaper(self):
         a = self.desk.appearance.get()
-        if self.image is not None:
-            return self.image
+        if self.desk.downloads and self.desk.downloads.image is not None:
+            return self.desk.downloads.image
         provider = self.wallpaper_provider.get() or landscape
         return provider(a.palette.scheme) if a.themed else None
 
@@ -869,29 +864,9 @@ class Shell:
         return self.desk.image_status.get()
 
     def poll_image(self):
-        url = self.desk.appearance.get().wallpaper
-        if self.url != url:
-            self.url = url
-            self.image = None
+        downloads = self.desk.downloads
+        if downloads and downloads.poll(self.desk.appearance.get().wallpaper):
             self.image_version += 1
-            if self.future:
-                self.future.cancel()
-            self.future = None
-            self.due = monotonic() + 0.5 if url else 0
-            self.desk.image_status.set("Loading wallpaper…" if url else "")
-        if self.due and monotonic() >= self.due:
-            self.due = 0
-            self.future = self.pool.submit(download, url, self.desk.image_hosts)
-        if self.future and self.future.done():
-            try:
-                self.image = self.future.result()
-                self.desk.image_status.set("")
-            except Exception:
-                self.desk.image_status.set(
-                    "Wallpaper unavailable. Check the URL and approved hosts."
-                )
-            self.image_version += 1
-            self.future = None
 
     def capture_window(self, window=None):
         """Refresh the last normal geometry, including saves between timer ticks."""
@@ -1054,7 +1029,5 @@ class Shell:
 
     def close(self):
         self.alive = False
-        if self.desk.mcp is not None:
-            self.desk.mcp.close()
+        self.desk.services.close()
         self.desk.delivery.close()
-        self.pool.shutdown(wait=False, cancel_futures=True)

@@ -2,13 +2,14 @@
 
 from gryth import ToolLink
 from gryth_pyrolyze import Desktop, Navigation
+from gryth_pyrolyze.storage import SessionStore
 from gryth_pyrolyze.components import help_plugin, settings_plugin, welcome_plugin
 
 import inspector
 import outline
 
 
-def example(backend, *, snapshot=None, **options):
+def example(backend, *, snapshot=None, store=None):
     def setup(desk):
         desk.debug = True
         desk.document("Field notes")
@@ -16,7 +17,9 @@ def example(backend, *, snapshot=None, **options):
         desk.open(ToolLink("welcome"))
         desk.settings()
 
-    desk = Desktop(backend=backend, **options)
+    desk = Desktop(backend=backend)
+    if store:
+        SessionStore(desk, store)
     desk.configure_navigation(Navigation(allow_debug=True))
     desk.workspace.set("Field notes")
     for plugin in (welcome_plugin, settings_plugin, help_plugin, outline.plugin, inspector.plugin):

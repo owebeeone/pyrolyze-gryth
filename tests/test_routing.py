@@ -94,20 +94,22 @@ def test_menu_and_policy(desk):
 
 
 def test_superseded_image_and_fallback(desk):
+    from gryth_pyrolyze.appearance import WallpaperDownloads
     d = desk
+    downloads = WallpaperDownloads(d, {'example.org'})
     s = Shell(d, SimpleNamespace())
     try:
         s.poll_image()
         old = Future()
         old.set_running_or_notify_cancel()
-        s.future = old
+        downloads.future = old
         d.update_appearance(wallpaper="https://example.org/new", themed=False)
         s.poll_image()
         old.set_result(object())
         s.poll_image()
         assert s.wallpaper() is None
         current = Future()
-        s.future = current
+        downloads.future = current
         current.set_exception(ValueError("secret"))
         s.poll_image()
         assert "unavailable" in s.image_status and "secret" not in s.image_status

@@ -1,13 +1,15 @@
 import asyncio
 import json
+from inspect import signature
 
 import pytest
 from grip_core import GripRegistry, Grok, create_atom_value_tap
 
 from gryth import Command, Keys, Plugin, ToolLink
 from gryth_pyrolyze.geometry import Display, Rect, WindowPlacement
-from gryth_pyrolyze import Desktop
-from gryth_pyrolyze.appearance import Appearance, permitted
+from gryth_pyrolyze import AccessPolicy, Desktop
+from gryth_pyrolyze.storage import SessionStore
+from gryth_pyrolyze.appearance import Appearance, WallpaperDownloads, permitted
 from desk_fixture import example
 
 
@@ -96,13 +98,64 @@ def assert_published(desk, key, expected):
         stop()
 
 
+def test_desktop_inputs_and_pre_use_layout(tmp_path):
+    assert tuple(signature(Desktop).parameters) == ("grok", "backend", "appearance", "access")
+    d = Desktop()
+    try:
+        assert d.mcp is d.downloads is d.persistence is None
+        saved = d.snapshot()
+        d.configure_layout("main")
+        original = d.workbench
+        assert d.board_atom.get() is original
+        assert len(original.snapshot.regions) == 1
+        with pytest.raises(ValueError):
+            d.configure_layout("side")
+        assert d.workbench is original
+        SessionStore(d, tmp_path / "desk.json")
+        d.restore(saved)
+        assert len(d.workbench.snapshot.regions) == 2
+        with pytest.raises(RuntimeError):
+            d.configure_layout("main")
+        assert d.reset()
+        assert d.board_atom.get() is d.workbench and d.workbench is not original
+        assert len(d.workbench.snapshot.regions) == 1
+    finally:
+        asyncio.run(d.shutdown())
+
+
+def test_access_and_optional_services_before_mount(tmp_path):
+    permissions = {"read"}
+    d = Desktop(access=AccessPolicy(permissions=permissions, read_only=True,
+                                    can_access=lambda doc: doc == "allowed"))
+    permissions.clear()
+    try:
+        store = SessionStore(d, tmp_path / "desk.json")
+        downloads = WallpaperDownloads(d, {"example.org"})
+        with pytest.raises(RuntimeError):
+            SessionStore(d, tmp_path / "other.json")
+        with pytest.raises(RuntimeError):
+            WallpaperDownloads(d, {"other.org"})
+        assert d.access.permissions == {"read"}
+        assert_published(d, d.keys.READ_ONLY, True)
+        assert not d.edit("allowed", "draft") and not d.save() and not d.reset()
+        d.mode.set(False)
+        assert_published(d, d.keys.READ_ONLY, False)
+        with pytest.raises(ValueError, match="inaccessible document"):
+            d.restore({**d.snapshot(), "document": "denied"})
+        assert not d.edit("denied", "draft")
+        assert d.edit("allowed", "draft") and d.save()
+    finally:
+        asyncio.run(d.shutdown())
+    assert downloads.closed and store.path is None and not store.save()
+
+
 def test_shell_mounts_follow_values_and_release_owners():
     from gryth_pyrolyze import Navigation
     from gryth_pyrolyze.components import missing
     from gryth_pyrolyze.shell import Shell, Item
     from pyrolyze.windows import child_windows
 
-    desk = Desktop(backend="qt6", can_access=lambda _: False)
+    desk = Desktop(backend="qt6", access=AccessPolicy(can_access=lambda _: False))
     try:
         desk.configure_navigation(Navigation("Example", menu_only=True, overlay=True))
         assert desk.workspace.get() == "Example"
@@ -192,7 +245,7 @@ def test_external_and_memory(tmp_path):
     d = Desktop(grok, appearance=tap)
     try:
         assert not d.reset()
-        d.store = tmp_path / "desk.json"
+        SessionStore(d, tmp_path / "desk.json")
         assert d.reset() and "appearance" not in d.snapshot()
         assert tap.get().theme == "solar"
         assert_published(d, keys.THEME, "solar")
@@ -228,7 +281,8 @@ def test_missing_retry(tmp_path):
     d = example("qt6", store=path)
     assert d.save()
     asyncio.run(d.shutdown())
-    d = Desktop(store=path)
+    d = Desktop()
+    SessionStore(d, path)
     try:
         assert d.load()
         entry = next(iter(d.sessions.values()))
@@ -250,7 +304,7 @@ def test_missing_retry(tmp_path):
 
 
 def test_recheck_policy():
-    d = Desktop(permissions={"write"})
+    d = Desktop(access=AccessPolicy(permissions={"write"}))
     calls = []
     reg = d.add(
         lambda k: Plugin(
@@ -358,7 +412,8 @@ def test_window_state_moves_between_memory_desks():
     "bounds": dict(x=0, y=0, width=920, height=600),
 }])
 def test_size_survives_missing_or_invalid_placement(tmp_path, placement):
-    d = Desktop(backend="qt6", store=tmp_path / "desk.json")
+    d = Desktop(backend="qt6")
+    SessionStore(d, tmp_path / "desk.json")
     try:
         data = dict(d.snapshot(), window_size=[920, 600])
         if placement is not None:

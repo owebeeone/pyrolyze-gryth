@@ -1,9 +1,11 @@
 """Desktop appearance, separate from individual Settings tool lifetimes."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from io import BytesIO
+from time import monotonic
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -283,3 +285,53 @@ class Wallpaper:
             if (self.revision, box) != layer.last_box:
                 layer.draw(self.fitted.crop(box))
                 layer.last_box = (self.revision, box)
+
+
+class WallpaperDownloads:
+    """Optional per-desk downloader. Only poll() publishes results on the UI thread."""
+
+    def __init__(self, desk, image_hosts):
+        if desk.downloads is not None or desk.host is not None or desk.stopping:
+            raise RuntimeError("install one wallpaper service before mount")
+        self.desk = desk
+        self.image_hosts = frozenset(image_hosts)
+        self.future = self.image = self.url = None
+        self.due = 0
+        self.closed = False
+        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="wallpaper")
+        desk.downloads = self
+        desk.services.callback(self.close)
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            self.future = self.image = None
+
+    def poll(self, url):
+        if self.closed:
+            return False
+        changed = False
+        if self.url != url:
+            self.url = url
+            self.image = None
+            changed = True
+            if self.future:
+                self.future.cancel()
+            self.future = None
+            self.due = monotonic() + 0.5 if url else 0
+            self.desk.image_status.set("Loading wallpaper…" if url else "")
+        if self.due and monotonic() >= self.due:
+            self.due = 0
+            self.future = self.pool.submit(download, url, self.image_hosts)
+        if self.future and self.future.done():
+            try:
+                self.image = self.future.result()
+                self.desk.image_status.set("")
+            except Exception:
+                self.desk.image_status.set(
+                    "Wallpaper unavailable. Check the URL and approved hosts."
+                )
+            changed = True
+            self.future = None
+        return changed

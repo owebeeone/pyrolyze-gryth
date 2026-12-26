@@ -36,8 +36,15 @@ class MCPConfig:
 class DesktopMCP:
     """Configure, register and start on the desktop thread. One listener per desk."""
 
-    def __init__(self, desk, config, status):
-        self.desk, self.config, self.status = desk, config, status
+    def __init__(self, desk, config):
+        from grip_core import create_atom_value_tap
+        from .binding import register
+
+        if desk.mcp is not None or desk.host is not None or desk.stopping:
+            raise RuntimeError("install one MCP service before mount")
+        self.desk, self.config = desk, config
+        self.status = register(desk.stack, desk.home, create_atom_value_tap(
+            desk.keys.MCP_STATUS, initial=(False, False, "Off")))
         self.instance_name = config.instance_name
         self.metadata = {}
         self._token = ""
@@ -47,6 +54,9 @@ class DesktopMCP:
         self.worker = None
         self.sessions = set()
         self.generation = 0
+        desk.mcp = self
+        desk.retire_listeners.add(self.retire)
+        desk.services.callback(self.close)
 
     def _require_idle(self):
         if self.closed or self.worker is not None:
@@ -200,6 +210,7 @@ class DesktopMCP:
     def close(self):
         if not self.closed:
             self.closed = True
+            self.desk.retire_listeners.discard(self.retire)
             self.stop()
             if self.worker is not None:
                 self.worker.join(timeout=5)

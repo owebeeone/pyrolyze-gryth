@@ -206,7 +206,7 @@ class Binding:
             return False
         doc = self.read(self.keys.DOCUMENT)
         return not doc or bool(
-            self.desk.safe("access", self.tool_id, self.desk.can_access, doc)
+            self.desk.safe("access", self.tool_id, self.desk.access.can_access, doc)
         )
 
     def read(self, grip):

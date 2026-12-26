@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import KW_ONLY, asdict, dataclass, replace
-from pathlib import Path
 from uuid import uuid4
 
 from grip_core import Grip, GripRegistry, Grok, create_function_tap
@@ -19,7 +19,7 @@ from gryth import ID, Invocation, Keys, Plugin, ToolLink, frozen, payload
 
 from .appearance import THEMES, Appearance, resolve_colors, validate_colors
 from .binding import TAB as TAB, Binding, Delivery, register
-from .storage import Persistence
+from .storage import SessionState
 
 
 @dataclass(frozen=True)
@@ -83,6 +83,8 @@ class Board(Workbench):
     def _open(self, descriptor, region):
         expanded = self._ensure_pane(region)
         result = super()._open(descriptor, region)
+        if isinstance(result, Applied):
+            self.desktop._layout_started = True
         if expanded and isinstance(result, Rejected):
             self._layouts.split(self.presentation.docking_layout)
             self._layouts.commit_layout()
@@ -231,7 +233,20 @@ class _Preferences:
                 tap.set(getattr(value, name))
 
 
-class Desktop(Persistence):
+@dataclass(frozen=True, kw_only=True)
+class AccessPolicy:
+    """Host authority and initial mode. READ_ONLY is the live source after startup."""
+    permissions: frozenset[str] = frozenset()
+    can_access: Callable[[str], bool] = lambda doc: True
+    read_only: bool = False
+
+    def __post_init__(self):
+        object.__setattr__(self, "permissions", frozenset(self.permissions))
+        if not callable(self.can_access) or type(self.read_only) is not bool:
+            raise TypeError("invalid desktop access policy")
+
+
+class Desktop(SessionState):
     # Add a constructor parameter only for a clear construction-time need,
     # such as an essential dependency. Prefer reactive plugin mounts for live
     # content and dedicated configuration methods for other setup.
@@ -240,14 +255,8 @@ class Desktop(Persistence):
         grok=None,
         *,
         backend=DEFAULT_DESKTOP_BACKEND,
-        layout=None,
-        store=None,
         appearance=None,
-        read_only=False,
-        permissions=(),
-        image_hosts=(),
-        can_access=lambda doc: True,
-        mcp=None,
+        access=None,
     ):
         if not isinstance(backend, str) or not backend.isidentifier():
             raise ValueError("unknown backend")
@@ -255,7 +264,8 @@ class Desktop(Persistence):
         self.show_tab_chooser = False
         self.navigation = Navigation()
         self.roles = {"browser": "main", "crew": "side"}
-        self.initial_layout = layout or PaneGroup(("main", "side"), weights=(3, 2))
+        self._layout_started = False
+        self.initial_layout = PaneGroup(("main", "side"), weights=(3, 2))
         self.lazy_panes = {}
         self.default_appearance = Appearance().change(theme="light")
         self.owns_grok = grok is None
@@ -276,8 +286,12 @@ class Desktop(Persistence):
         self.commands = {}
         self.errors = []
         self.failed = set()
-        self.permissions = frozenset(permissions)
-        self.can_access = can_access
+        self.access = AccessPolicy() if access is None else access
+        self.services = ExitStack()
+        self.retire_listeners = set()
+        self.persistence = None
+        self.downloads = None
+        self.mcp = None
         self.document_id = None
         self.delivery = Delivery()
         self.window_size = None
@@ -289,9 +303,7 @@ class Desktop(Persistence):
         self.setup = lambda d: d.settings() if "gryth.settings" in d.tools else None
         self.host = None
         self.quit = lambda: None
-        self.store = Path(store) if store else None
         self.external = appearance is not None
-        self.image_hosts = frozenset(image_hosts)
         self.pending_floats = []
         self.workbench = self.new_board()
 
@@ -304,7 +316,7 @@ class Desktop(Persistence):
         self.reduced_key = k.key("SYSTEM_REDUCED_MOTION")
         self.reduced = root(self.reduced_key, False)
         self.registry = root(k.REGISTRY, frozen({}))
-        self.mode = root(k.READ_ONLY, read_only)
+        self.mode = root(k.READ_ONLY, self.access.read_only)
         self.workspace = root(k.WORKSPACE_NAME, self.navigation.brand)
         self.windows = root(k.WINDOWS, ())
         self.notice_key = k.key('STATUS_NOTICE')
@@ -312,12 +324,6 @@ class Desktop(Persistence):
         self.documents = root(k.DOCUMENTS, frozen({}))
         self.current = root(k.DOCUMENT, None)
         self.image_status = root(k.IMAGE_STATUS, "")
-        self.mcp = None
-        status = root(k.MCP_STATUS, (False, False, "Off"))
-        if mcp is not None:
-            from .mcp import DesktopMCP
-
-            self.mcp = DesktopMCP(self, mcp, status)
         fields = {name: getattr(k, name.upper()) for name in asdict(self.default_appearance)}
 
         def derive(output, inputs, compute):
@@ -398,6 +404,19 @@ class Desktop(Persistence):
             main_presentation_context=self.main,
             main_home_context=self.home,
         )
+
+    def configure_layout(self, layout):
+        """Validate and replace the unused board, keeping the layout for reset."""
+        if self.host is not None or self._layout_started or self.sessions or self.resetting or self.stopping:
+            raise RuntimeError("configure layout before restoring or opening tabs")
+        if not isinstance(layout, (str, PaneGroup)):
+            raise TypeError("expected a pane name or PaneGroup")
+        board = self.new_board(layout)
+        previous = self.workbench
+        self.initial_layout = layout
+        self.workbench = board
+        self.board_atom.set(board)
+        previous.dispose()
 
     def configure_navigation(self, navigation: Navigation):
         """Choose native shell structure before mount. Plugins own the live rows."""
@@ -534,8 +553,8 @@ class Desktop(Persistence):
     async def remove(self, reg):
         if self.plugins.get(reg.plugin.key) is not reg or reg.retiring:
             return False
-        if self.mcp is not None:
-            self.mcp.retire(reg)
+        for retire in tuple(self.retire_listeners):
+            retire(reg)
         reg.retiring = True
         self.publish()
         victims = [t for t in self.sessions.values() if t.tool_id in reg.plugin.tools]
@@ -561,8 +580,7 @@ class Desktop(Persistence):
         if self.closed:
             return
         self.stopping = True
-        if self.mcp is not None:
-            self.mcp.close()
+        self.services.close()
         self.delivery.close()
         victims = list(self.sessions.values())
         for tab in victims:
@@ -580,7 +598,7 @@ class Desktop(Persistence):
 
     def document(self, doc):
         if doc is not None and (
-            not isinstance(doc, str) or not doc or not self.can_access(doc)
+            not isinstance(doc, str) or not doc or not self.access.can_access(doc)
         ):
             raise ValueError("invalid document")
         self.document_id = doc
@@ -592,7 +610,7 @@ class Desktop(Persistence):
             self.stopping
             or self.read_only
             or not doc
-            or not self.can_access(doc)
+            or not self.access.can_access(doc)
             or not isinstance(text, str)
         ):
             return False
@@ -628,7 +646,7 @@ class Desktop(Persistence):
             self.document_id,
             self.workbench.presentation.active,
             self.read_only,
-            self.permissions,
+            self.access.permissions,
             self.open,
         )
 
@@ -650,7 +668,9 @@ class Desktop(Persistence):
         result = self.safe("command", name, self.commands[name].run, state)
         return result is not False and not isinstance(result, Rejected)
 
-    def new_board(self):
+    def new_board(self, layout=None):
+        if layout is None:
+            layout = self.initial_layout
         def regions(node):
             if isinstance(node, str):
                 yield node
@@ -658,10 +678,10 @@ class Desktop(Persistence):
                 for child in node.children:
                     yield from regions(child)
 
-        names = tuple(regions(self.initial_layout))
+        names = tuple(regions(layout))
         if "main" not in names:
             raise ValueError("layout must include main")
-        return Board(self, names, self.initial_layout)
+        return Board(self, names, layout)
 
     def bind(self, request):
         from .components import ToolBody
@@ -687,7 +707,7 @@ class Desktop(Persistence):
         params = payload(link.params)
         if tool:
             tool.validate(params, wired)
-        if "document" in params and not self.can_access(params["document"]):
+        if "document" in params and not self.access.can_access(params["document"]):
             raise ValueError("access denied")
         return ToolLink(tool_id, params)
 

@@ -18,10 +18,11 @@ identifies the server. A friendly instance name describes one running desktop.
 from pathlib import Path
 from gryth_pyrolyze import Desktop
 from gryth_pyrolyze.components import settings_plugin
-from gryth_pyrolyze.mcp import MCPConfig
+from gryth_pyrolyze.mcp import DesktopMCP, MCPConfig
 
 directory = Path.home() / ".notes" / "sessions"
-desk = Desktop(mcp=MCPConfig(
+desk = Desktop()
+DesktopMCP(desk, MCPConfig(
     name="Notes", directory=directory, instance_name="Work",
     scope="Clients can read the notebook label, inspect GRIP topology and change the theme.",
 ))

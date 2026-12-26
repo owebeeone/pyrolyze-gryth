@@ -89,7 +89,8 @@ The default desk has **main** and **side** panes weighted 3 to 2. The browser ro
 ```python
 from pyrolyze.magic_tabs import PaneGroup
 
-desk = Desktop(backend="qt6", layout=PaneGroup(("catalog", "main", "details"), weights=(1, 3, 2)))
+desk = Desktop(backend="qt6")
+desk.configure_layout(PaneGroup(("catalog", "main", "details"), weights=(1, 3, 2)))
 desk.pane("catalog", roles=("browser",))
 desk.pane("details", roles=("crew",))
 desk.pane("compare", expand=lambda layout: PaneGroup((layout, "compare")))
@@ -109,9 +110,37 @@ With the default appearance provider, use `use_grip` inside a transformed view t
 
 Keep durable data in application storage. Keep a tool's transient state in its binding. Let the host handle floating and docking. Use [guarded delivery](../README.md#host-managed-behavior) for worker results.
 
+## Set authority and attach services
+
+`Desktop(grok=None, *, backend=DEFAULT_DESKTOP_BACKEND, appearance=None, access=None)`
+accepts a graph, backend, appearance provider and access policy. Call
+`configure_layout` before loading a session or opening tools. The layout must
+include `main` and becomes the default on reset.
+
+```python
+from gryth_pyrolyze import AccessPolicy, Desktop
+from gryth_pyrolyze.appearance import WallpaperDownloads
+from gryth_pyrolyze.storage import SessionStore
+
+access = AccessPolicy(permissions={"notes.read"}, can_access=lambda doc: doc == "notes",
+                      read_only=True)
+desk = Desktop(backend="qt6", access=access)
+desk.configure_layout("main")
+SessionStore(desk, path)
+WallpaperDownloads(desk, image_hosts={"images.example.org"})
+```
+
+Permissions are frozen at construction. The document predicate also applies
+during restore. The policy supplies the initial read-only value. Subscribe to
+`READ_ONLY` for live changes and use `desk.mode.set(...)` in the trusted host.
+Install services before mounting. Only install wallpaper downloads with an
+application-controlled host list. [DesktopMCP](mcp.md) is separately opt-in.
+Host closure stops network services. Always await `desk.shutdown()` to release
+the remaining resources, including for a desktop that never mounted.
+
 ## Enable session persistence
 
-1. Supply a writable per-user file as `Desktop(store=path, ...)`. Configure `read_only`, `permissions` and `can_access` according to the current user.
+1. Attach `SessionStore(desk, path)` with a writable per-user file.
 2. Register factories and call `desk.load()` before mounting. Open the initial tools only if restoration did not succeed. A missing file returns false. A failed restore records an error and disables the store to protect the original file.
 3. Call `desk.save()` before closing the host and root. Check its return value if persistence is expected. Read-only and memory-only desks do not save. The main window size is restored within display bounds.
 4. Close the native root before awaiting shutdown. If the application supplied a Grok, the application must close it after the desk releases its resources.

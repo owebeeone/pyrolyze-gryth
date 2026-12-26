@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 from dataclasses import asdict
+from pathlib import Path
 
 from pyrolyze.magic_tabs import Applied, PaneGroup
 
@@ -39,7 +40,7 @@ def decode(layout, regions):
     )
 
 
-class Persistence:
+class SessionState:
     def snapshot(self):
         a = self.workbench.snapshot
 
@@ -137,7 +138,7 @@ class Persistence:
             raise ValueError("invalid selection")
         doc = data.get("document")
         if doc is not None and (
-            not isinstance(doc, str) or not doc or not self.can_access(doc)
+            not isinstance(doc, str) or not doc or not self.access.can_access(doc)
         ):
             raise ValueError("inaccessible document")
         width = max(150, min(420, int(data["width"])))
@@ -176,6 +177,7 @@ class Persistence:
         except Exception:
             board.dispose()
             raise
+        self._layout_started = True
         self.workbench = board
         self.board_atom.set(board)
         previous.dispose()
@@ -186,49 +188,18 @@ class Persistence:
         if not self.external:
             self.appearance.set(appearance)
 
+    @property
+    def store(self):
+        return self.persistence.path if self.persistence else None
+
     def load(self):
-        if self.store is None or not self.store.exists():
-            return False
-        try:
-            if self.store.stat().st_size > 4_000_000:
-                raise ValueError("oversized snapshot")
-            self.restore(json.loads(self.store.read_text(encoding="utf8")))
-            return True
-        except Exception:
-            self.error("restore", "desktop")
-            self.store = None
-            return False
+        return bool(self.persistence and self.persistence.load())
 
     def save(self):
-        if not self.store or self.stopping or self.resetting or self.read_only:
-            return False
-        try:
-            if self.host and self.backend == "qt6":
-                self.host.capture_window()
-            self.store.parent.mkdir(exist_ok=True, parents=True)
-            with tempfile.NamedTemporaryFile(
-                dir=self.store.parent, mode="w", encoding="utf8", delete=False
-            ) as out:
-                tmp = out.name
-                json.dump(self.snapshot(), out, allow_nan=False)
-            os.replace(tmp, self.store)
-            return True
-        except Exception:
-            self.error("save", "desktop")
-            return False
-        finally:
-            if "tmp" in locals():
-                from pathlib import Path
-
-                Path(tmp).unlink(missing_ok=True)
+        return bool(self.persistence and self.persistence.save())
 
     def reset(self):
-        if not self.store or self.read_only or self.stopping:
-            return False
-        try:
-            self.store.unlink(missing_ok=True)
-        except OSError:
-            self.error("reset", "desktop")
+        if not self.persistence or not self.persistence.clear():
             return False
         self.pending_floats.clear()
         self.resetting = True
@@ -256,3 +227,62 @@ class Persistence:
         self.safe("setup", "desktop", self.setup, self)
         self.board_atom.set(self.workbench)
         self.changed()
+
+
+class SessionStore:
+    """Optional file storage. Applications retain their snapshot and restore hooks."""
+
+    def __init__(self, desk, path):
+        if desk.persistence is not None or desk.host is not None or desk.stopping:
+            raise RuntimeError("install one session store before mount")
+        self.path = Path(path)
+        self.desk = desk
+        desk.persistence = self
+        desk.stack.callback(self.close)
+
+    def close(self):
+        self.path = None
+
+    def load(self):
+        if self.path is None or not self.path.exists():
+            return False
+        try:
+            if self.path.stat().st_size > 4_000_000:
+                raise ValueError("oversized snapshot")
+            self.desk.restore(json.loads(self.path.read_text(encoding="utf8")))
+            return True
+        except Exception:
+            self.desk.error("restore", "desktop")
+            self.path = None
+            return False
+
+    def save(self):
+        if not self.path or self.desk.stopping or self.desk.resetting or self.desk.read_only:
+            return False
+        try:
+            if self.desk.host and self.desk.backend == "qt6":
+                self.desk.host.capture_window()
+            self.path.parent.mkdir(exist_ok=True, parents=True)
+            with tempfile.NamedTemporaryFile(
+                dir=self.path.parent, mode="w", encoding="utf8", delete=False
+            ) as out:
+                tmp = out.name
+                json.dump(self.desk.snapshot(), out, allow_nan=False)
+            os.replace(tmp, self.path)
+            return True
+        except Exception:
+            self.desk.error("save", "desktop")
+            return False
+        finally:
+            if "tmp" in locals():
+                Path(tmp).unlink(missing_ok=True)
+
+    def clear(self):
+        if not self.path or self.desk.read_only or self.desk.stopping:
+            return False
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError:
+            self.desk.error("reset", "desktop")
+            return False
+        return True
