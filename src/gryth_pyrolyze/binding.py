@@ -116,7 +116,7 @@ class Binding:
         ):
 
             def invoke(*args, fn=handle, **kwargs):
-                if self.desk.live(self.id) and self.desk.sessions[self.id] is self:
+                if self.desk.live(self.id) and self.desk.sessions[self.id] is self and self.authorized():
                     return fn(*args, **kwargs)
                 return False
 
@@ -126,7 +126,7 @@ class Binding:
         if self.tool:
             self.install_fields()
             seed = Seed(self.id, self.params, k, self.guard, self.stack.callback, self.ui_guard)
-            provided = set(self.atoms) | set(self.fields)
+            provided = set(self.atoms) | set(self.fields) | self.keys.access_keys
             for tap in self.tool.tab_taps(seed):
                 if provided.intersection(tap.provides):
                     raise ValueError("duplicate tab producer")
@@ -165,9 +165,21 @@ class Binding:
 
         self.desk.delivery.post(publish)
 
+    def authorized(self):
+        # Check canonical link parameters, never a plugin-supplied DOCUMENT
+        # override. A wired binding must also retain access to its source.
+        current = self
+        while current is not None:
+            if "document" in current.params and not self.desk.access.allows(current.params["document"]):
+                return False
+            if current.source is None:
+                return True
+            current = self.desk.sessions.get(current.source)
+        return False
+
     def guard(self, fn):
         def guarded(*args, **kwargs):
-            if not self.retired and not self.desk.read_only and not self.desk.stopping:
+            if not self.retired and not self.desk.read_only and not self.desk.stopping and self.authorized():
                 return self.desk.safe("write", self.tool_id, fn, *args, **kwargs)
 
         return guarded
@@ -202,11 +214,12 @@ class Binding:
             or self.desk.stopping
             or self.desk.read_only
             or ticket != self.ticket()
+            or not self.authorized()
         ):
             return False
         doc = self.read(self.keys.DOCUMENT)
         return not doc or bool(
-            self.desk.safe("access", self.tool_id, self.desk.access.can_access, doc)
+            self.desk.safe("access", self.tool_id, self.desk.access.allows, doc)
         )
 
     def read(self, grip):

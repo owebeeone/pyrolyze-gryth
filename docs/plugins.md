@@ -96,6 +96,8 @@ finally:
 | Tool options | `role` defaults to `"main"`, `default_size` to `(460, 440)`. The application maps roles to panes. `tab_taps(seed)` supplies instance state. `link_fields` declares inputs and `exports` lists grips available to followers. |
 | `Command(label, run)` | Supply synchronous `run(invocation)` and optionally `enabled(invocation)`, `writes`, `permission` and a string `hotkey`. Duplicate shortcuts produce a diagnostic. |
 
+Subscribe to `EFFECTIVE_ACCESS` for the current desk policy or `READ_ONLY` for the write restriction. Only the application can provide `ACCESS` on the graph’s main home context. Plugins must not publish access keys.
+
 An invocation supplies `document_id`, `active` (tab ID or None), `read_only`, `permissions` and `open`. Dispatch checks eligibility again, including shutdown, write access, required permission and the enabled predicate. Return `False` or a rejected open result to signal refusal. Commands should declare writes and the underlying operation should enforce access too.
 
 ## Opening and connecting tools

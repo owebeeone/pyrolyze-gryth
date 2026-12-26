@@ -37,6 +37,9 @@ def StatusOutlet(desktop):
 
 @pyrolyze
 def ToolBody(context):
+    access = use_grip(context.keys.EFFECTIVE_ACCESS)
+    if access is None or not context.authorized():
+        return
     with app_context_override[GRIP_CONTEXT_KEY](context.context):
         if context.pass_binding:
             legacy: ComponentRef[[object]] = context.body

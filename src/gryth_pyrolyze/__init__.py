@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import KW_ONLY, dataclass, replace
 from uuid import uuid4
@@ -15,6 +14,7 @@ from pyrolyze.api import MountSelector
 from pyrolyze.desktop import DEFAULT_DESKTOP_BACKEND, load_desktop_backend
 from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, TabBinding, Workbench
 
+from gryth import AccessPolicy as AccessPolicy
 from gryth import ID, Invocation, Keys, Plugin, ToolLink, frozen, payload
 
 from .appearance import THEMES, install_appearance, validate_colors
@@ -218,17 +218,39 @@ class Board(Workbench):
         return result
 
 
-@dataclass(frozen=True, kw_only=True)
-class AccessPolicy:
-    """Host authority and initial mode. READ_ONLY is the live source after startup."""
-    permissions: frozenset[str] = frozenset()
-    can_access: Callable[[str], bool] = lambda doc: True
-    read_only: bool = False
+_DENIED = AccessPolicy(read_only=True, can_access=lambda _: False)
+_DEFAULT = AccessPolicy()
 
-    def __post_init__(self):
-        object.__setattr__(self, "permissions", frozenset(self.permissions))
-        if not callable(self.can_access) or type(self.read_only) is not bool:
-            raise TypeError("invalid desktop access policy")
+
+class _Authority:
+    """Pin an application registration before the desk accepts any plugins."""
+
+    def __init__(self, grok, key):
+        self.key = key
+        self.grok = grok
+        # Prefer the application home. Never resolve authority through a
+        # plugin, tab, presentation override or another desk's context.
+        self.home = grok.main_home_context
+        self.record = self._record()
+
+    def _record(self):
+        return self.home.get_context_node().get_producers().get(self.key)
+
+    def watch(self, stack, refresh):
+        if self.record is not None:
+            drip = self.grok.query(self.key, self.home)
+            stack.callback(drip.subscribe_priority(refresh))
+
+    def get(self):
+        if self.record is None:
+            return _DEFAULT
+        if self._record() is not self.record:
+            return _DENIED
+        try:
+            value = self.record.tap.get()
+        except Exception:
+            return _DENIED
+        return value if isinstance(value, AccessPolicy) else _DENIED
 
 
 class Desktop(SessionState):
@@ -240,7 +262,6 @@ class Desktop(SessionState):
         grok=None,
         *,
         backend=DEFAULT_DESKTOP_BACKEND,
-        access=None,
     ):
         if not isinstance(backend, str) or not backend.isidentifier():
             raise ValueError("unknown backend")
@@ -269,13 +290,12 @@ class Desktop(SessionState):
         self.commands = {}
         self.errors = []
         self.failed = set()
-        self.access = AccessPolicy() if access is None else access
         self.services = ExitStack()
         self.retire_listeners = set()
         self.persistence = None
         self.downloads = None
         self.mcp = None
-        self.document_id = None
+        self._document_id = None
         self.delivery = Delivery()
         self.window_size = None
         self.track_window = False
@@ -298,11 +318,12 @@ class Desktop(SessionState):
         self.reduced_key = k.key("SYSTEM_REDUCED_MOTION")
         self.reduced = root(self.reduced_key, False)
         self.registry = root(k.REGISTRY, frozen({}))
-        self.mode = root(k.READ_ONLY, self.access.read_only)
+        self.mode = root(k.LOCAL_READ_ONLY, False)
         self.workspace = root(k.WORKSPACE_NAME, self.navigation.brand)
         self.windows = root(k.WINDOWS, ())
         self.notice_key = k.key('STATUS_NOTICE')
         self.notice = root(self.notice_key, None)
+        self._drafts = {}
         self.documents = root(k.DOCUMENTS, frozen({}))
         self.current = root(k.DOCUMENT, None)
         self.image_status = root(k.IMAGE_STATUS, "")
@@ -313,6 +334,12 @@ class Desktop(SessionState):
                 compute=lambda args: {output: compute(*(args.get_home_param(i) for i in inputs))},
             ))
 
+        self._authority = _Authority(self.grok, k.ACCESS)
+        self._effective = root(k.EFFECTIVE_ACCESS, self.access)
+        self._read_only = root(k.READ_ONLY, self.read_only)
+        self._authority.watch(self.stack, self._access_changed)
+        local = self.grok.query(k.LOCAL_READ_ONLY, self.home)
+        self.stack.callback(local.subscribe_priority(self._access_changed))
         self.appearance = install_appearance(self, root, derive)
         derive(k.WINDOW_MOUNTS, [k.REGISTRY], lambda plugins: tuple(
             entry for plugin in plugins.values() for entry in plugin.window_mounts.items()
@@ -342,8 +369,34 @@ class Desktop(SessionState):
             )
 
     @property
+    def authority_available(self):
+        return self._authority.get() is not _DENIED
+
+    @property
+    def access(self):
+        policy = self._authority.get()
+        if self.mode.get() and not policy.read_only:
+            return replace(policy, read_only=True)
+        return policy
+
+    @property
     def read_only(self):
-        return self.mode.get()
+        return self.access.read_only
+
+    @property
+    def document_id(self):
+        doc = self._document_id
+        return doc if doc is not None and self.access.allows(doc) else None
+
+    def _access_changed(self, _):
+        if self.stopping:
+            return
+        self.revision += 1
+        self._read_only.set(self.read_only)
+        self.current.set(self.document_id)
+        self._publish_documents()
+        self._effective.set(self.access)
+        self.changed()
 
     def changed(self):
         self.serial += 1
@@ -469,7 +522,8 @@ class Desktop(SessionState):
             if not hasattr(tool.view_for(self.backend), "_pyrolyze_meta"):
                 raise ValueError("missing transformed view for " + self.backend)
             if (
-                len({f.name for f in tool.link_fields}) != len(tool.link_fields)
+                any(f.grip in self.keys.access_keys for f in tool.link_fields)
+                or len({f.name for f in tool.link_fields}) != len(tool.link_fields)
                 or len({f.grip for f in tool.link_fields}) != len(tool.link_fields)
                 or any(not f.name or not callable(f.validate) for f in tool.link_fields)
                 or not callable(tool.tab_taps)
@@ -484,6 +538,8 @@ class Desktop(SessionState):
                 raise ValueError("invalid command")
         with ExitStack() as undo:
             for tap in plugin.root_taps(self.keys):
+                if self.keys.access_keys.intersection(tap.provides):
+                    raise ValueError("reserved access grip")
                 register(undo, self.home, tap)
             readers = {}
             for slot, key in outlets.items():
@@ -562,24 +618,39 @@ class Desktop(SessionState):
 
     def document(self, doc):
         if doc is not None and (
-            not isinstance(doc, str) or not doc or not self.access.can_access(doc)
+            not isinstance(doc, str) or not doc or not self.access.allows(doc)
         ):
             raise ValueError("invalid document")
-        self.document_id = doc
+        self._document_id = doc
         self.current.set(doc)
         self.changed()
+
+    def _publish_documents(self):
+        policy = self.access
+        self.documents.set(frozen({doc: text for doc, text in self._drafts.items()
+                                   if policy.allows(doc)}))
+
+    def resume_drafts(self, previous):
+        """Transfer local edits on reload only under the same application authority."""
+        if (self._authority.record is not previous._authority.record
+                or not self.authority_available or not previous.authority_available):
+            raise RuntimeError("access provider changed during reload")
+        self.mode.set(previous.mode.get())
+        self._drafts.update(previous._drafts)
+        self._publish_documents()
 
     def edit(self, doc, text):
         if (
             self.stopping
             or self.read_only
             or not doc
-            or not self.access.can_access(doc)
+            or not self.access.allows(doc)
             or not isinstance(text, str)
         ):
             return False
         self.revision += 1
-        self.documents.set(frozen({**self.documents.get(), doc: text}))
+        self._drafts[doc] = text
+        self._publish_documents()
         self.changed()
         return True
 
@@ -616,7 +687,11 @@ class Desktop(SessionState):
 
     def enabled(self, name, state=None):
         c = self.commands.get(name)
-        s = state or self.invocation()
+        s = self.invocation()
+        if state is not None and state != s:
+            return False
+        if not self.authority_available or (self._document_id and not s.document_id):
+            return False
         return bool(
             c
             and not self.stopping
@@ -627,9 +702,13 @@ class Desktop(SessionState):
 
     def dispatch(self, name):
         state = self.invocation()
+        command = self.commands.get(name)
         if not self.enabled(name, state):
             return False
-        result = self.safe("command", name, self.commands[name].run, state)
+        # A plugin eligibility callback can trigger a policy or registry change.
+        if command is not self.commands.get(name) or state != self.invocation() or not self.authority_available:
+            return False
+        result = self.safe("command", name, command.run, state)
         return result is not False and not isinstance(result, Rejected)
 
     def new_board(self, layout=None):
@@ -651,6 +730,8 @@ class Desktop(SessionState):
         from .components import ToolBody
 
         entry = Binding(self, request)
+        if not entry.authorized():
+            raise ValueError("access denied")
         try:
             entry.prepare()
         except Exception:
@@ -671,7 +752,7 @@ class Desktop(SessionState):
         params = payload(link.params)
         if tool:
             tool.validate(params, wired)
-        if "document" in params and not self.access.can_access(params["document"]):
+        if "document" in params and not self.access.allows(params["document"]):
             raise ValueError("access denied")
         return ToolLink(tool_id, params)
 
@@ -692,7 +773,7 @@ class Desktop(SessionState):
         return self.workbench.open((link, uuid4().hex), region=region)
 
     def open_wired(self, source, link):
-        if not self.live(source):
+        if not self.live(source) or not self.sessions[source].authorized():
             return Rejected("missing source")
         try:
             checked = self.checked(link, wired=True)
@@ -760,7 +841,7 @@ class Desktop(SessionState):
         if not self.live(sink) or not self.live(source):
             return False
         target, origin = self.sessions[sink], self.sessions[source]
-        if not self.compatible(target.tool, origin):
+        if not target.authorized() or not origin.authorized() or not self.compatible(target.tool, origin):
             return False
         current = origin
         while current:
@@ -784,7 +865,7 @@ class Desktop(SessionState):
         return self.retarget(id, values, unlink=True)
 
     def retarget(self, id, changes, *, unlink=False):
-        if not self.live(id) or self.read_only:
+        if not self.live(id) or self.read_only or not self.sessions[id].authorized():
             return False
         entry = self.sessions[id]
         try:

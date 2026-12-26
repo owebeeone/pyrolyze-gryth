@@ -137,27 +137,48 @@ shutdown of all desks, the application can unregister the atom and close its gra
 
 ## Set authority and attach services
 
-`Desktop(grok=None, *, backend=DEFAULT_DESKTOP_BACKEND, access=None)`
-accepts a graph, backend and access policy. Call
-`configure_layout` before loading a session or opening tools. The layout must
-include `main` and becomes the default on reset.
+`Desktop(grok=None, *, backend=DEFAULT_DESKTOP_BACKEND)` accepts the graph
+and backend. Register a single writable `ACCESS` atom on `grok.main_home_context`
+**before** constructing the desks that share its policy.
 
 ```python
-from gryth_pyrolyze import AccessPolicy, Desktop
+from dataclasses import replace
+from grip_core import GripRegistry, Grok, create_atom_value_tap
+from gryth import AccessPolicy, Keys
+from gryth_pyrolyze import Desktop
 from gryth_pyrolyze.appearance import WallpaperDownloads
 from gryth_pyrolyze.storage import SessionStore
 
-access = AccessPolicy(permissions={"notes.read"}, can_access=lambda doc: doc == "notes",
+grok = Grok(GripRegistry())
+keys = Keys(grok.get_registry())
+policy = AccessPolicy(permissions={"notes.read"}, can_access=lambda doc: doc == "notes",
                       read_only=True)
-desk = Desktop(backend="qt6", access=access)
+authority = create_atom_value_tap(keys.ACCESS, initial=policy)
+grok.main_home_context.register_tap(authority)
+desk = Desktop(grok, backend="qt6")
 desk.configure_layout("main")
 SessionStore(desk, path)
 WallpaperDownloads(desk, image_hosts={"images.example.org"})
+
+# Change authority for every attached desk without rebuilding the UI.
+authority.set(replace(policy, permissions={"notes.read", "notes.write"}, read_only=False))
 ```
 
-Permissions are frozen at construction. The document predicate also applies
-during restore. The policy supplies the initial read-only value. Subscribe to
-`READ_ONLY` for live changes and use `desk.mode.set(...)` in the trusted host.
+The application owns this registration. Publish a new immutable policy whenever
+permissions or document access change. Each desk pins its original registration.
+Removing or replacing it denies document access, disables commands and enforces
+read-only mode. Recreate the desk to trust a different registration. With no
+registration at construction, a standalone desk permits documents and editing
+and grants no named permissions.
+
+Use `EFFECTIVE_ACCESS` in views and `READ_ONLY` for edit controls. Local
+`desk.mode.set(True)` adds a per-desk restriction. Clearing it cannot relax
+application policy. The host checks links, restored documents, commands and
+existing tab actions at use time. Access keys are reserved. Presentation and tab
+overrides cannot grant rights. Plugins execute trusted Python code in process.
+
+Call `configure_layout` before restoring a session or opening tools. The layout
+must include `main` and becomes the default on reset.
 Install services before mounting. Only install wallpaper downloads with an
 application-controlled host list. [DesktopMCP](mcp.md) is separately opt-in.
 Host closure stops network services. Always await `desk.shutdown()` to release

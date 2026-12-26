@@ -1,5 +1,6 @@
 import asyncio
 import json
+from dataclasses import replace
 from inspect import signature
 
 import pytest
@@ -99,7 +100,7 @@ def assert_published(desk, key, expected):
 
 
 def test_desktop_inputs_and_pre_use_layout(tmp_path):
-    assert tuple(signature(Desktop).parameters) == ("grok", "backend", "access")
+    assert tuple(signature(Desktop).parameters) == ("grok", "backend")
     d = Desktop()
     try:
         assert d.mcp is d.downloads is d.persistence is None
@@ -123,10 +124,26 @@ def test_desktop_inputs_and_pre_use_layout(tmp_path):
         asyncio.run(d.shutdown())
 
 
-def test_access_and_optional_services_before_mount(tmp_path):
+@pytest.fixture
+def authority():
+    grok = Grok(GripRegistry())
+    keys = Keys(grok.get_registry())
+    tap = create_atom_value_tap(keys.ACCESS, initial=AccessPolicy())
+    grok.main_home_context.register_tap(tap)
+    try:
+        yield grok, tap
+    finally:
+        if tap.get_home_context() is not None:
+            grok.main_home_context.unregister_tap(tap)
+        grok.close()
+
+
+def test_access_and_optional_services_before_mount(tmp_path, authority):
     permissions = {"read"}
-    d = Desktop(access=AccessPolicy(permissions=permissions, read_only=True,
-                                    can_access=lambda doc: doc == "allowed"))
+    grok, tap = authority
+    tap.set(AccessPolicy(permissions=permissions, read_only=True,
+                         can_access=lambda doc: doc == "allowed"))
+    d = Desktop(grok)
     permissions.clear()
     try:
         store = SessionStore(d, tmp_path / "desk.json")
@@ -139,6 +156,8 @@ def test_access_and_optional_services_before_mount(tmp_path):
         assert_published(d, d.keys.READ_ONLY, True)
         assert not d.edit("allowed", "draft") and not d.save() and not d.reset()
         d.mode.set(False)
+        assert d.read_only and not d.edit("allowed", "draft")
+        tap.set(replace(tap.get(), read_only=False))
         assert_published(d, d.keys.READ_ONLY, False)
         with pytest.raises(ValueError, match="inaccessible document"):
             d.restore({**d.snapshot(), "document": "denied"})
@@ -149,13 +168,15 @@ def test_access_and_optional_services_before_mount(tmp_path):
     assert downloads.closed and store.path is None and not store.save()
 
 
-def test_shell_mounts_follow_values_and_release_owners():
+def test_shell_mounts_follow_values_and_release_owners(authority):
     from gryth_pyrolyze import Navigation
     from gryth_pyrolyze.components import missing
     from gryth_pyrolyze.shell import Shell, Item
     from pyrolyze.windows import child_windows
 
-    desk = Desktop(backend="qt6", access=AccessPolicy(can_access=lambda _: False))
+    grok, tap = authority
+    tap.set(AccessPolicy(can_access=lambda _: False))
+    desk = Desktop(grok, backend="qt6")
     try:
         desk.configure_navigation(Navigation("Example", menu_only=True, overlay=True))
         assert desk.workspace.get() == "Example"
@@ -360,8 +381,10 @@ def test_missing_retry(tmp_path):
         asyncio.run(d.shutdown())
 
 
-def test_recheck_policy():
-    d = Desktop(access=AccessPolicy(permissions={"write"}))
+def test_recheck_policy(authority):
+    grok, tap = authority
+    tap.set(AccessPolicy(permissions={"write"}))
+    d = Desktop(grok)
     calls = []
     reg = d.add(
         lambda k: Plugin(
@@ -375,6 +398,12 @@ def test_recheck_policy():
     )
     try:
         assert d.enabled("cmd.write")
+        serial = d.serial
+        stale = d.invocation()
+        tap.set(AccessPolicy())
+        assert d.serial > serial and not d.enabled("cmd.write", stale)
+        assert not d.enabled("cmd.write") and not d.dispatch("cmd.write")
+        tap.set(AccessPolicy(permissions={"write"}))
         d.mode.set(True)
         assert not d.dispatch("cmd.write")
         d.mode.set(False)
@@ -383,6 +412,113 @@ def test_recheck_policy():
         assert not d.dispatch("cmd.write") and len(calls) == 1
     finally:
         asyncio.run(d.shutdown())
+
+
+def test_revocation_during_eligibility_blocks_dispatch(authority):
+    grok, policy = authority
+    policy.set(AccessPolicy(permissions={"write"}))
+    desk = Desktop(grok)
+    calls = []
+
+    def revoke(_):
+        policy.set(AccessPolicy())
+        return True
+
+    try:
+        desk.add(lambda k: Plugin(k.plugin("test.revoke"), commands={
+            "cmd.write": Command("Write", calls.append, enabled=revoke, permission="write")
+        }))
+        assert not desk.dispatch("cmd.write") and not calls
+    finally:
+        asyncio.run(desk.shutdown())
+    record = grok.main_home_context.get_context_node().get_producers()[desk.keys.ACCESS]
+    assert record.tap is policy and not record.get_destinations()
+
+
+def test_revoke_existing_tabs_and_stale_actions(authority):
+    from gryth_pyrolyze.shell import Shell
+    from pyrolyze.magic_tabs import Rejected
+
+    grok, policy = authority
+    desk = example("qt6", grok=grok)
+    shell = Shell(desk, None)
+    try:
+        k = desk.keys
+        tab = next(iter(desk.sessions.values()))
+        link = ToolLink("example.outline.tree", {"document": "Field notes"})
+        wired = desk.open_wired(tab.id, ToolLink("example.inspector.detail"))
+        sink = desk.sessions[wired.tab_id]
+        write = tab.read(k.EDIT_DOCUMENT)
+        select = tab.read(k.SELECT_ITEM)
+        calls = []
+        assert write("Field notes", "draft")
+        sink.ui_guard(lambda: calls.append(True))()
+        assert tab.authorized() and sink.authorized()
+        stale = next(i for i in shell.launchers() if i.label == "Outline")
+        assert stale.enabled
+
+        policy.set(AccessPolicy(can_access=lambda doc: doc != "Field notes"))
+        assert not tab.authorized() and not sink.authorized()
+        assert desk.document_id is None
+        assert_published(desk, k.DOCUMENT, None)
+        assert_published(desk, k.DOCUMENTS, {})
+        assert not next(i for i in shell.launchers() if i.label == "Outline").enabled
+        assert not shell.shortcut("Mod+Shift+O")
+        assert isinstance(stale.action(), Rejected)
+        assert isinstance(desk.open(link), Rejected)
+        assert isinstance(desk.open_wired(tab.id, ToolLink("example.inspector.detail")), Rejected)
+        assert not write("another", "stale")
+        select("Sources")
+        assert tab.read(k.SELECTION) == "Introduction"
+        assert not desk.retarget(tab.id, {"document": "another"})
+        desk.delivery.drain()
+        assert not calls
+        policy.set(AccessPolicy())
+        assert tab.authorized() and sink.authorized()
+        assert desk.document_id == "Field notes"
+        assert_published(desk, k.DOCUMENTS, {"Field notes": "draft"})
+        assert shell.shortcut("Mod+Shift+O")
+    finally:
+        shell.close()
+        asyncio.run(desk.shutdown())
+
+
+def test_only_original_host_registration_can_authorize(authority):
+    grok, policy = authority
+    policy.set(AccessPolicy(can_access=lambda _: False))
+    desk = Desktop(grok)
+    k = desk.keys
+    home = grok.main_home_context
+    shadow = create_atom_value_tap(k.ACCESS, initial=AccessPolicy(permissions={"write"}))
+    grok.main_presentation_context.register_tap(shadow)
+    other = Desktop(grok)
+    try:
+        for grip in k.access_keys:
+            with pytest.raises(ValueError, match="reserved access"):
+                desk.add(lambda keys: Plugin(keys.plugin("test.shadow"), root_taps=lambda _: (
+                    create_atom_value_tap(grip, initial=AccessPolicy()),)))
+        assert not desk.edit("secret", "x") and not other.edit("secret", "x")
+        desk.mode.set(True)
+        assert desk.read_only and not other.read_only
+        desk.mode.set(False)
+        policy.set(None)
+        assert desk.read_only and not desk.edit("secret", "x")
+        policy.set(AccessPolicy(can_access=lambda _: False))
+        assert not desk.read_only
+        home.unregister_tap(policy)
+        assert desk.read_only and other.read_only
+        assert_published(desk, k.READ_ONLY, True)
+        replacement = create_atom_value_tap(k.ACCESS, initial=AccessPolicy())
+        home.register_tap(replacement)
+        try:
+            assert not desk.edit("secret", "x") and desk.read_only
+            assert not desk.update_appearance(theme="solar")
+        finally:
+            home.unregister_tap(replacement)
+    finally:
+        asyncio.run(desk.shutdown())
+        asyncio.run(other.shutdown())
+        grok.main_presentation_context.unregister_tap(shadow)
 
 
 def test_image_policy():

@@ -9,7 +9,7 @@ import inspector
 import outline
 
 
-def example(backend, *, snapshot=None, store=None):
+def example(backend, *, snapshot=None, store=None, grok=None):
     def setup(desk):
         desk.debug = True
         desk.document("Field notes")
@@ -17,7 +17,7 @@ def example(backend, *, snapshot=None, store=None):
         desk.open(ToolLink("welcome"))
         desk.settings()
 
-    desk = Desktop(backend=backend)
+    desk = Desktop(grok, backend=backend)
     if store:
         SessionStore(desk, store)
     desk.configure_navigation(Navigation(allow_debug=True))

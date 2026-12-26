@@ -137,6 +137,27 @@ class Plugin:
         return self.status_views.get(backend, self.status_views.get("*"))
 
 
+@dataclass(frozen=True, kw_only=True)
+class AccessPolicy:
+    """Application authority. Publish a new policy whenever access changes."""
+    permissions: frozenset[str] = frozenset()
+    can_access: Callable[[str], bool] = lambda doc: True
+    read_only: bool = False
+
+    def __post_init__(self):
+        object.__setattr__(self, "permissions", frozenset(self.permissions))
+        if not callable(self.can_access) or type(self.read_only) is not bool:
+            raise TypeError("invalid desktop access policy")
+
+    def allows(self, document):
+        if not isinstance(document, str) or not document:
+            return False
+        try:
+            return bool(self.can_access(document))
+        except Exception:
+            return False
+
+
 class Keys:
     """Intern contracts in the application's own GripRegistry."""
 
@@ -148,6 +169,9 @@ class Keys:
             "OPEN_WIRED",
             "REVEAL",
             "DISPATCH",
+            "ACCESS",
+            "EFFECTIVE_ACCESS",
+            "LOCAL_READ_ONLY",
             "READ_ONLY",
             "DOCUMENT",
             "DOCUMENTS",
@@ -184,6 +208,9 @@ class Keys:
             "SELECT_ITEM",
         ):
             setattr(self, name, self.key(name))
+
+        self.access_keys = frozenset((self.ACCESS, self.EFFECTIVE_ACCESS,
+                                      self.READ_ONLY, self.LOCAL_READ_ONLY))
 
     def key(self, name):
         return self.registry.find_or_add(name, scope="gryth", value_type=object)

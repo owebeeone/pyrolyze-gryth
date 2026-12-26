@@ -136,7 +136,7 @@ class SessionState:
             raise ValueError("invalid selection")
         doc = data.get("document")
         if doc is not None and (
-            not isinstance(doc, str) or not doc or not self.access.can_access(doc)
+            not isinstance(doc, str) or not doc or not self.access.allows(doc)
         ):
             raise ValueError("inaccessible document")
         width = max(150, min(420, int(data["width"])))

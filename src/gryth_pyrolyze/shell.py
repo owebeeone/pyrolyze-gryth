@@ -767,8 +767,9 @@ class Shell:
                         "readonly",
                         "check",
                         "Read only",
-                        lambda: d.mode.set(not d.read_only),
+                        lambda: d.mode.set(not d.mode.get()),
                         d.read_only,
+                        enabled=not d._authority.get().read_only,
                     ),
                 ]
             )
