@@ -99,7 +99,7 @@ def assert_published(desk, key, expected):
 
 
 def test_desktop_inputs_and_pre_use_layout(tmp_path):
-    assert tuple(signature(Desktop).parameters) == ("grok", "backend", "appearance", "access")
+    assert tuple(signature(Desktop).parameters) == ("grok", "backend", "access")
     d = Desktop()
     try:
         assert d.mcp is d.downloads is d.persistence is None
@@ -238,11 +238,14 @@ def test_preferences_publish_independent_values_and_resolved_motion():
         asyncio.run(d.shutdown())
 
 
-def test_external_and_memory(tmp_path):
+@pytest.mark.parametrize("context", ["main_home_context", "main_presentation_context", "root_context"])
+def test_external_and_memory(tmp_path, context):
     grok = Grok(GripRegistry())
     keys = Keys(grok.get_registry())
     tap = create_atom_value_tap(keys.APPEARANCE, initial=Appearance(theme="solar"))
-    d = Desktop(grok, appearance=tap)
+    home = getattr(grok, context)
+    home.register_tap(tap)
+    d = Desktop(grok)
     try:
         assert not d.reset()
         SessionStore(d, tmp_path / "desk.json")
@@ -251,8 +254,62 @@ def test_external_and_memory(tmp_path):
         assert_published(d, keys.THEME, "solar")
         tap.set(Appearance(theme="gyldan"))
         assert_published(d, keys.THEME, "gyldan")
+        assert_published(d, keys.PALETTE, tap.get().palette)
+        assert d.update_appearance(zoom=1.25, animations="off")
+        assert tap.get().zoom == 1.25
+        assert_published(d, keys.ZOOM, 1.25)
+        assert_published(d, keys.RESOLVED_MOTION, tap.get().motion)
+        d.mode.set(True)
+        assert not d.update_appearance(zoom=1.0)
+        d.mode.set(False)
+        with pytest.raises(RuntimeError):
+            d.set_default_theme("light")
+        data = d.snapshot()
+        data["appearance"] = {"theme": "light", "zoom": 1.0}
+        d.store.write_text(json.dumps(data))
+        assert d.load() and d.save()
+        assert "appearance" not in json.loads(d.store.read_text())
+        assert d.reset()
+        assert tap.get().zoom == 1.25 and tap.get().theme == "gyldan"
     finally:
         asyncio.run(d.shutdown())
+    try:
+        assert tap.get_home_context() is home
+        tap.set(Appearance(theme="solar"))
+        assert grok.query(keys.APPEARANCE).get() == tap.get()
+    finally:
+        home.unregister_tap(tap)
+        grok.close()
+
+
+def test_shared_appearance_follows_grip_resolution_and_releases_consumers():
+    grok = Grok(GripRegistry())
+    keys = Keys(grok.get_registry())
+    home = grok.main_home_context
+    shared = create_atom_value_tap(keys.APPEARANCE, initial=Appearance())
+    home.register_tap(shared)
+    first, second = Desktop(grok), Desktop(grok)
+    try:
+        override = create_atom_value_tap(keys.APPEARANCE, initial=Appearance(theme="solar"))
+        grok.main_presentation_context.register_tap(override)
+        try:
+            assert_published(first, keys.THEME, "solar")
+            assert first.update_appearance(theme="gyldan")
+            assert_published(second, keys.THEME, "gyldan")
+            assert shared.get() == Appearance()
+        finally:
+            grok.main_presentation_context.unregister_tap(override)
+        assert_published(second, keys.THEME, "light")
+        asyncio.run(first.shutdown())
+        assert second.update_appearance(zoom=1.25)
+        assert shared.get().zoom == 1.25
+        asyncio.run(second.shutdown())
+        record = home.get_context_node().get_producers()[keys.APPEARANCE]
+        assert record.tap is shared and not record.get_destinations()
+    finally:
+        asyncio.run(first.shutdown())
+        asyncio.run(second.shutdown())
+        home.unregister_tap(shared)
         grok.close()
 
 

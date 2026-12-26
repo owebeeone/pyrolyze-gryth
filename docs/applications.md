@@ -106,14 +106,39 @@ Use `desk.dock(tab_id)` to return a floating tool to its home pane. It returns `
 
 ## Keep state reactive
 
-With the default appearance provider, use `use_grip` inside a transformed view to read just the settings it needs. The individual keys are `THEME`, `ZOOM`, `FONT_SCALE`, `ANIMATIONS`, `THEMED` and `WALLPAPER`. Read `PALETTE` for resolved colours and `RESOLVED_MOTION` for motion policy. Use the `SET_APPEARANCE` action for edits. The combined `APPEARANCE` remains available. See the [Settings component](../src/gryth_pyrolyze/components.py).
+With either appearance provider, use `use_grip` inside a transformed view to read just the settings it needs. The individual keys are `THEME`, `ZOOM`, `FONT_SCALE`, `ANIMATIONS`, `THEMED` and `WALLPAPER`. Read `PALETTE` for resolved colours and `RESOLVED_MOTION` for motion policy. Use the `SET_APPEARANCE` action for edits. The combined `APPEARANCE` remains available. See the [Settings component](../src/gryth_pyrolyze/components.py).
 
 Keep durable data in application storage. Keep a tool's transient state in its binding. Let the host handle floating and docking. Use [guarded delivery](../README.md#host-managed-behavior) for worker results.
 
+## Share application appearance
+
+By default each desk owns its field atoms, saves preferences in its session and
+resets them with its layout. To share preferences, register a writable
+`APPEARANCE` atom in the application's GRIP graph before constructing the desk.
+
+```python
+from grip_core import GripRegistry, Grok, create_atom_value_tap
+from gryth import Keys
+from gryth_pyrolyze import Desktop
+from gryth_pyrolyze.appearance import Appearance
+
+grok = Grok(GripRegistry())
+keys = Keys(grok.get_registry())
+theme = create_atom_value_tap(keys.APPEARANCE, initial=Appearance(theme="solar"))
+grok.main_home_context.register_tap(theme)
+desk = Desktop(grok)
+```
+
+Keep the atom registered throughout the desktop lifetime. Its `get()` returns an
+`Appearance` and `set(value)` publishes edits. GRIP resolves the nearest provider.
+Settings edits pass through the desk's read-only guard. Session save omits
+application appearance, and restore and reset leave it untouched. After awaiting
+shutdown of all desks, the application can unregister the atom and close its graph.
+
 ## Set authority and attach services
 
-`Desktop(grok=None, *, backend=DEFAULT_DESKTOP_BACKEND, appearance=None, access=None)`
-accepts a graph, backend, appearance provider and access policy. Call
+`Desktop(grok=None, *, backend=DEFAULT_DESKTOP_BACKEND, access=None)`
+accepts a graph, backend and access policy. Call
 `configure_layout` before loading a session or opening tools. The layout must
 include `main` and becomes the default on reset.
 

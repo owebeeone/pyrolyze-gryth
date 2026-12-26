@@ -239,7 +239,7 @@ def settings_form(tab, a, change, reset, read_only, reduced, image_status, regis
         "This desk is in memory. Layout reset is unavailable."
         if not d.store
         else "Layout is saved here. Reset layout keeps your separate appearance."
-        if d.external
+        if not d.appearance.persisted_by_desk
         else "This desk is saved locally. Reset layout restores the initial desk and all display defaults."
     )
     if any(op in ("save", "restore", "reset") for op, _ in d.errors):

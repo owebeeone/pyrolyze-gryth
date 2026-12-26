@@ -10,7 +10,6 @@ from pyrolyze.magic_tabs import Applied, PaneGroup
 
 from gryth import ToolLink
 
-from .appearance import Appearance
 from .geometry import WindowPlacement
 
 
@@ -70,8 +69,7 @@ class SessionState:
         )
         if self.store:
             result.update(self.window_state())
-        if not self.external:
-            result["appearance"] = asdict(self.appearance.get())
+        result.update(self.appearance.snapshot())
         return result
 
     def window_state(self):
@@ -142,19 +140,7 @@ class SessionState:
         ):
             raise ValueError("inaccessible document")
         width = max(150, min(420, int(data["width"])))
-        appearance = self.appearance.get()
-        if not self.external:
-            saved = dict(data.get("appearance", {}))
-            # Version 1 wrote Medium even when the user never chose a speed.
-            if data["version"] == 1 and saved.get("animations") == "medium":
-                saved["animations"] = "system"
-            from .appearance import THEMES
-
-            if saved.get("theme") == "nord":
-                saved["theme"] = "gyldan"
-            if saved.get("theme") not in THEMES:
-                saved["theme"] = "light"
-            appearance = Appearance().change(**saved)
+        restore_appearance = self.appearance.prepare_restore(data)
         if self.host:
             raise ValueError("restore before mounting")
         previous = self.workbench
@@ -185,8 +171,7 @@ class SessionState:
         self.sidebar_width = width
         if self.store:
             self.restore_window_state(data)
-        if not self.external:
-            self.appearance.set(appearance)
+        restore_appearance()
 
     @property
     def store(self):
@@ -221,8 +206,7 @@ class SessionState:
         self.sidebar_width = 200
         self.debug = self.collapsed = False
         self.workbench = self.new_board()
-        if not self.external:
-            self.appearance.set(self.default_appearance)
+        self.appearance.reset()
         self.resetting = False
         self.safe("setup", "desktop", self.setup, self)
         self.board_atom.set(self.workbench)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from contextlib import ExitStack
-from dataclasses import KW_ONLY, asdict, dataclass, replace
+from dataclasses import KW_ONLY, dataclass, replace
 from uuid import uuid4
 
 from grip_core import Grip, GripRegistry, Grok, create_function_tap
@@ -17,7 +17,7 @@ from pyrolyze.magic_tabs import Applied, PaneGroup, Rejected, TabBinding, Workbe
 
 from gryth import ID, Invocation, Keys, Plugin, ToolLink, frozen, payload
 
-from .appearance import THEMES, Appearance, resolve_colors, validate_colors
+from .appearance import THEMES, install_appearance, validate_colors
 from .binding import TAB as TAB, Binding, Delivery, register
 from .storage import SessionState
 
@@ -218,21 +218,6 @@ class Board(Workbench):
         return result
 
 
-class _Preferences:
-    """Synchronous snapshot for persistence and native adapters. Only atoms store values."""
-
-    def __init__(self, atoms):
-        self.atoms = atoms
-
-    def get(self):
-        return Appearance(**{name: tap.get() for name, tap in self.atoms.items()})
-
-    def set(self, value):
-        for name, tap in self.atoms.items():
-            if tap.get() != getattr(value, name):
-                tap.set(getattr(value, name))
-
-
 @dataclass(frozen=True, kw_only=True)
 class AccessPolicy:
     """Host authority and initial mode. READ_ONLY is the live source after startup."""
@@ -255,7 +240,6 @@ class Desktop(SessionState):
         grok=None,
         *,
         backend=DEFAULT_DESKTOP_BACKEND,
-        appearance=None,
         access=None,
     ):
         if not isinstance(backend, str) or not backend.isidentifier():
@@ -267,7 +251,6 @@ class Desktop(SessionState):
         self._layout_started = False
         self.initial_layout = PaneGroup(("main", "side"), weights=(3, 2))
         self.lazy_panes = {}
-        self.default_appearance = Appearance().change(theme="light")
         self.owns_grok = grok is None
         self.grok = grok or Grok(GripRegistry())
         self.uid = uuid4().hex
@@ -303,7 +286,6 @@ class Desktop(SessionState):
         self.setup = lambda d: d.settings() if "gryth.settings" in d.tools else None
         self.host = None
         self.quit = lambda: None
-        self.external = appearance is not None
         self.pending_floats = []
         self.workbench = self.new_board()
 
@@ -324,7 +306,6 @@ class Desktop(SessionState):
         self.documents = root(k.DOCUMENTS, frozen({}))
         self.current = root(k.DOCUMENT, None)
         self.image_status = root(k.IMAGE_STATUS, "")
-        fields = {name: getattr(k, name.upper()) for name in asdict(self.default_appearance)}
 
         def derive(output, inputs, compute):
             register(self.stack, self.home, create_function_tap(
@@ -332,19 +313,7 @@ class Desktop(SessionState):
                 compute=lambda args: {output: compute(*(args.get_home_param(i) for i in inputs))},
             ))
 
-        if self.external:
-            if k.APPEARANCE not in appearance.provides:
-                raise ValueError("appearance provider must use this Grok's appearance grip")
-            self.appearance = register(self.stack, self.home, appearance)
-            for name, grip in fields.items():
-                derive(grip, [k.APPEARANCE], lambda a, name=name: getattr(a, name))
-        else:
-            self.appearance = _Preferences({
-                name: root(grip, getattr(self.default_appearance, name))
-                for name, grip in fields.items()
-            })
-            derive(k.APPEARANCE, list(fields.values()),
-                   lambda *values: Appearance(**dict(zip(fields, values))))
+        self.appearance = install_appearance(self, root, derive)
         derive(k.WINDOW_MOUNTS, [k.REGISTRY], lambda plugins: tuple(
             entry for plugin in plugins.values() for entry in plugin.window_mounts.items()
         ))
@@ -355,10 +324,6 @@ class Desktop(SessionState):
             (key.name, view) for key, plugin in plugins.items()
             if (view := plugin.status_for(backend)) is not None
         ))
-        derive(k.THEME_COLORS, [k.REGISTRY, k.THEME, k.COLOR_OVERRIDES], resolve_colors)
-        derive(k.PALETTE, [k.THEME], lambda theme: THEMES[theme])
-        derive(k.RESOLVED_MOTION, [k.ANIMATIONS, self.reduced_key],
-               lambda speed, reduced: Appearance(animations=speed).resolved_motion(reduced))
         for grip, fn in (
             (k.OPEN_TOOL, self.open),
             (k.OPEN_WIRED, self.open_wired),
@@ -371,7 +336,7 @@ class Desktop(SessionState):
             root(grip, fn)
         for grip in (k.APPEARANCE, k.READ_ONLY):
             self.stack.callback(
-                self.main.get_or_create_consumer(grip).subscribe_priority(
+                self.grok.query(grip, self.main).subscribe_priority(
                     lambda _: self.changed()
                 )
             )
@@ -437,10 +402,9 @@ class Desktop(SessionState):
         self.roles.update(dict.fromkeys(roles, region))
 
     def set_default_theme(self, theme):
-        if self.external or self.host is not None:
+        if self.host is not None:
             raise RuntimeError("set the internal theme before mounting")
-        self.default_appearance = self.default_appearance.change(theme=theme)
-        self.appearance.set(self.appearance.get().change(theme=theme))
+        self.appearance.set_default_theme(theme)
 
     def enable_tab_chooser(self):
         if self.host is not None:

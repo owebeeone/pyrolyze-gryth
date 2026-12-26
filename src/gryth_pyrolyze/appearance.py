@@ -2,7 +2,7 @@
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, fields, replace
 from functools import lru_cache
 from io import BytesIO
 from time import monotonic
@@ -182,6 +182,106 @@ class Appearance:
         return replace(
             v, zoom=round(v.zoom * 20) / 20, font_scale=round(v.font_scale * 2) / 2
         )
+
+
+class _ApplicationAppearance:
+    """Borrow the resolved application atom. Its registration outlives the desk."""
+
+    persisted_by_desk = False
+
+    def __init__(self, context, grip):
+        self.context = context
+        self.grip = grip
+
+    def _provider(self):
+        # Follow GRIP's choice if the application replaces its provider.
+        node = self.context.get_context_node().get_resolved_providers().get(self.grip)
+        if node is None:
+            raise RuntimeError("application appearance provider was removed")
+        return node.get_producers()[self.grip].tap
+
+    def get(self):
+        return self._provider().get()
+
+    def set(self, value):
+        self._provider().set(value)
+
+    def set_default_theme(self, theme):
+        raise RuntimeError("the application owns the theme")
+
+    def snapshot(self):
+        return {}
+
+    def prepare_restore(self, data):
+        return lambda: None
+
+    def reset(self):
+        pass
+
+
+class _LocalAppearance:
+    """Synchronous snapshot for persistence and native adapters. Only atoms store values."""
+
+    persisted_by_desk = True
+
+    def __init__(self, atoms, default):
+        self.default = default
+        self.atoms = atoms
+
+    def get(self):
+        return Appearance(**{name: tap.get() for name, tap in self.atoms.items()})
+
+    def set(self, value):
+        for name, tap in self.atoms.items():
+            if tap.get() != getattr(value, name):
+                tap.set(getattr(value, name))
+
+    def set_default_theme(self, theme):
+        self.default = self.default.change(theme=theme)
+        self.set(self.get().change(theme=theme))
+
+    def snapshot(self):
+        return {"appearance": asdict(self.get())}
+
+    def prepare_restore(self, data):
+        # Validate before replacing the board. Apply only after the tabs restore.
+        saved = dict(data.get("appearance", {}))
+        if data["version"] == 1 and saved.get("animations") == "medium":
+            saved["animations"] = "system"
+        if saved.get("theme") == "nord":
+            saved["theme"] = "gyldan"
+        if saved.get("theme") not in THEMES:
+            saved["theme"] = self.default.theme
+        value = self.default.change(**saved)
+        return lambda: self.set(value)
+
+    def reset(self):
+        self.set(self.default)
+
+
+def install_appearance(desk, root, derive):
+    """Choose storage once, before registering any desk appearance producers."""
+    k = desk.keys
+    grips = {field.name: getattr(k, field.name.upper()) for field in fields(Appearance)}
+    # query establishes the provider link. A default drip value alone does
+    # not tell us whether an application tap is already registered.
+    desk.grok.query(k.APPEARANCE, desk.main)
+    if k.APPEARANCE in desk.main.get_context_node().get_resolved_providers():
+        preferences = _ApplicationAppearance(desk.main, k.APPEARANCE)
+        for name, grip in grips.items():
+            derive(grip, [k.APPEARANCE], lambda value, name=name: getattr(value, name))
+    else:
+        default = Appearance()
+        preferences = _LocalAppearance({
+            name: root(grip, getattr(default, name)) for name, grip in grips.items()
+        }, default)
+        derive(k.APPEARANCE, list(grips.values()),
+               lambda *values: Appearance(**dict(zip(grips, values))))
+    derive(k.THEME_COLORS, [k.REGISTRY, k.THEME, k.COLOR_OVERRIDES], resolve_colors)
+    derive(k.PALETTE, [k.THEME], lambda theme: THEMES[theme])
+    derive(k.RESOLVED_MOTION, [k.ANIMATIONS, desk.reduced_key],
+           lambda speed, reduced: Appearance(animations=speed).resolved_motion(reduced))
+    return preferences
 
 
 class NoRedirect(HTTPRedirectHandler):
