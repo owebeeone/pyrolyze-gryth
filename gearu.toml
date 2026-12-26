@@ -15,4 +15,12 @@ manifest = "pyproject.toml"
 checks = [
     ["uv", "run", "--no-project", "--python", "3.12", "python", "scripts/check_release.py"],
 ]
-github_notes = "Gryth {tag} exposes the current tab through GRIP and supports tool views without arguments. Applications can highlight the main window and detached tabs together."
+github_notes = """
+Gryth {tag} simplifies the `Desktop` constructor and resolves appearance and access through GRIP. Applications written for 0.1.3 need updating; see the application guide.
+
+- `Desktop` takes only a GRIP graph and a backend. Layout, session storage and navigation are configured separately.
+- Desktop access comes from a trusted GRIP policy and is checked while the desktop runs.
+- Plugins can add navigation, status and other shell content reactively.
+- Applications can set a window icon and remember the window position.
+- The `mcp` extra adds an opt-in desktop MCP service.
+"""

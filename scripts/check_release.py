@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
     source, = Path(tmp).glob("*.tar.gz")
     isolated = ("run", "--isolated", "--no-project", "--python", "3.12", "--with")
     run(*isolated, str(source), "python", "-I", "-c", "import gryth, gryth_pyrolyze")
-    run(*isolated, f"{wheel}[qt6,tk,test]", "python", "-m", "pytest",
+    run(*isolated, f"{wheel}[qt6,tk,mcp,test]", "python", "-m", "pytest",
         "-q", "-rs", "-o", "pythonpath=examples/outline examples/inspector", "tests")
     if args.collect:
         dist = root / "dist"
