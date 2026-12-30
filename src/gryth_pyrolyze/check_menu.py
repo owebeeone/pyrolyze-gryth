@@ -1,4 +1,4 @@
-"""Qt6 desktop adapter for a persistent menu of declarative checkable actions."""
+"""Desktop adapter for a persistent menu of declarative checkable actions."""
 
 
 class CheckMenu:
@@ -20,11 +20,14 @@ class CheckMenu:
             self.button = None
 
     def popup(self, theme):
-        Qt = self.provider.Qt
 
         button = self.button
         if button is None or self.menu is not None:
             return
+
+        if popup := getattr(self.provider, "popup_choices", None):
+            return popup(button)
+        Qt = self.provider.Qt
 
         class Choices(self.provider.QMenu):
             def mouseReleaseEvent(self, event):

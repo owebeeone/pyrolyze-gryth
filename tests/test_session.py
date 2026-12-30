@@ -581,9 +581,10 @@ def test_invalid_window_size_is_ignored(size):
         asyncio.run(d.shutdown())
 
 
-def test_window_state_moves_between_memory_desks():
+@pytest.mark.parametrize("backend", ["qt6", "tk", "appkit"])
+def test_window_state_moves_between_memory_desks(backend):
     placement = WindowPlacement(Rect(53, 67, 920, 600), Display("one", Rect(0, 0, 1920, 1040)))
-    first, second = Desktop(backend="qt6"), Desktop(backend="qt6")
+    first, second = Desktop(backend=backend), Desktop(backend=backend)
     try:
         assert first.window_state() == {}
         first.window_size = (920, 600)

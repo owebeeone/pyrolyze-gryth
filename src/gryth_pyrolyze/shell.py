@@ -15,7 +15,7 @@ from gryth import ToolLink
 
 from .appearance import ANIMATIONS, THEMES, Wallpaper, landscape, swatch, valid_color
 from .color_picker import ColorEntry, pick_color
-from .geometry import capture_qt_window, restore_qt_window
+from .geometry import capture_window, restore_window
 from .scrollbar import Scrollbar
 
 
@@ -124,7 +124,7 @@ def settings_form(tab, a, change, reset, read_only, reduced, image_status, regis
     ):
 
         spec = ".0%" if key == "zoom" else "g"
-        # Older providers and other backends keep their existing steppers.
+        # Older providers keep their existing steppers.
         if getattr(d.host.module.Surface, "supports_slider", False):
             def set_scale(value, key=key):
                 change(**{key: value})
@@ -881,10 +881,9 @@ class Shell:
             return
         if size := self.module.window_size(window):
             d.window_size = size
-            if d.backend == "qt6":
-                placement = capture_qt_window(window)
-                if placement and placement != d.window_placement.get():
-                    d.window_placement.set(placement)
+            placement = capture_window(d.backend, window, size)
+            if placement and placement != d.window_placement.get():
+                d.window_placement.set(placement)
 
     def tick(self):
         if not self.alive:
@@ -904,7 +903,7 @@ class Shell:
                     self.restore_window = self.restore_size = None
                 elif self.restore_size:
                     saved = d.window_placement.get()
-                    if not saved or not restore_qt_window(window, saved):
+                    if not saved or not restore_window(d.backend, window, saved, self.module):
                         self.module.resize_window(window, *self.restore_size)
                     # The views refreshed later in this tick can replace the window
                     # frame, which moves the window. Correct that on the next tick.

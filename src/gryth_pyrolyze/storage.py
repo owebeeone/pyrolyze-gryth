@@ -93,7 +93,7 @@ class SessionState:
         if (isinstance(size, (list, tuple)) and len(size) == 2
                 and all(type(value) is int and value > 0 for value in size)):
             self.window_size = tuple(size)
-            if self.backend == "qt6":
+            if self.backend in ("qt6", "tk", "appkit"):
                 placement = WindowPlacement.from_dict(data.get("window_placement"))
                 if placement and self.window_size == (placement.bounds.width, placement.bounds.height):
                     self.window_placement.set(placement)

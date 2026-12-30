@@ -581,6 +581,16 @@ def exercise(d):
             ink = palette.on_accent if key == "menu" else palette.text
             assert v.style.lookup(name, "foreground") == ink
 
+    # Startup can consume the entire initial timer interval. Wait for the
+    # first native map and both restore ticks before checking actual layout.
+    if d.backend == "tk":
+        window = view("menu").window()
+        for _ in range(15):
+            if host.module.window_size(window) and not host.restore_size:
+                break
+            yield
+        assert host.module.window_size(window) and not host.restore_size
+
     for v in host.views.values():
         print(v.kind, v.width(), list(v.controls), flush=True)
     window = view("menu").window()
@@ -594,6 +604,7 @@ def exercise(d):
     yield
     assert d.window_size == host.module.window_size(window)
     assert d.save()
+    assert d.window_placement.get() is not None
     import json
 
     assert json.loads(d.store.read_text(encoding="utf8"))["window_size"] == list(d.window_size)
@@ -866,20 +877,33 @@ def exercise(d):
     check_appearance()
     active = d.workbench.presentation.active
     initial = tab_metrics()
-    sliders = getattr(host.module.Surface, "supports_slider", False)
-    if sliders:
-        zoom = view("zoom-slider").controls["zoom-slider"].track
-        font = view("font_scale-slider").controls["font_scale-slider"].track
-        zoom.setValue(zoom.value() + 1)
-    else:
-        click("zoom+")
+    def track(key):
+        row = view(key).controls[key]
+        return row.track if d.backend != "appkit" else row
+
+    def shift(control, delta):
+        if d.backend == "qt6":
+            control.setValue(control.value() + delta)
+        elif d.backend == "tk":
+            control.set(control.get() + delta)
+        else:
+            control.setIntegerValue_(control.integerValue() + delta)
+            control.sendAction_to_(control.action(), control.target())
+
+    def ticks(control):
+        if d.backend == "qt6":
+            return control.value(), control.maximum(), control.isEnabled()
+        if d.backend == "tk":
+            return control.get(), float(control.cget("to")), str(control.cget("state")) == "normal"
+        return control.integerValue(), control.maxValue(), control.isEnabled()
+
+    zoom = track("zoom-slider")
+    font = track("font_scale-slider")
+    shift(zoom, 1)
     yield
     larger = tab_metrics()
     assert larger[0] > initial[0] and larger[1] >= initial[1], (initial, larger)
-    if sliders:
-        font.setValue(font.value() - 1)
-    else:
-        click("font_scale-")
+    shift(font, -1)
     yield
     smaller = tab_metrics()
     assert smaller[0] < larger[0] and smaller[1] <= larger[1], (larger, smaller)
@@ -895,7 +919,7 @@ def exercise(d):
     check_appearance()
     assert tab_metrics()[1] > larger[1]
     if d.backend == "tk":
-        surface = view("zoom+")
+        surface = view("zoom-slider")
         bar = surface.scroll
         assert bar.winfo_ismapped()
         surface.body.yview_moveto(0)
@@ -907,27 +931,19 @@ def exercise(d):
         yield
         assert surface.body.yview()[0] > 0
         surface.body.yview_moveto(0)
-    if sliders:
-        assert zoom.value() == zoom.maximum() == 16
-        assert font.value() == font.maximum() == 20
-        assert view("zoom-value").items["zoom-value"].label == "150%"
-    else:
-        assert not view("zoom+").items["zoom+"].enabled
-        assert not view("font_scale+").items["font_scale+"].enabled
+    assert ticks(zoom) == (16, 16, True)
+    assert ticks(font) == (20, 20, True)
+    assert view("zoom-value").items["zoom-value"].label == "150%"
     d.mode.set(True)
     yield
-    if sliders:
-        assert not zoom.isEnabled() and not font.isEnabled()
+    assert not ticks(zoom)[2] and not ticks(font)[2]
     assert not view("animations-slow").items["animations-slow"].enabled
     assert not view("light").items["light"].enabled and not change(theme="light")
     d.mode.set(False)
     change(zoom=0.7, font_scale=5)
     yield
-    if sliders:
-        assert zoom.value() == font.value() == 0
-        assert view("font_scale-value").items["font_scale-value"].label == "5"
-    else:
-        assert not view("zoom-").items["zoom-"].enabled
+    assert ticks(zoom)[0] == ticks(font)[0] == 0
+    assert view("font_scale-value").items["font_scale-value"].label == "5"
     change(zoom=1, font_scale=10)
     yield
     outline = view("inspect").mount.tab

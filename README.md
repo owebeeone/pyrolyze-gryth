@@ -91,7 +91,7 @@ Create the desktop, then attach `SessionStore(desk, path)` from `gryth_pyrolyze.
 
 Qt 6 matches the display by serial number, then name, then overlap with the saved window, with the window's current display as fallback. It preserves the client size in logical pixels and maps the frame origin relative to the available work area. A smaller area can shrink the window. Display identifiers can be missing or duplicated. Native minimum sizes and compositor restrictions (especially Wayland) can limit placement.
 
-Tk, AppKit and older size-only records use the provider's bounded, centered size restore. Memory-only desks leave placement to the provider unless they call `restore_window_state`. Floating tool positions are not automatically persisted. To manage another Qt top-level window, keep a separate JSON record per stable window key:
+Tk bounds the window within the virtual desktop. AppKit restores placement within the visible screen area. Older size-only records use the provider's bounded, centered size restore. Memory-only desks leave placement to the provider unless they call `restore_window_state`. Floating tool positions are not automatically persisted. To manage another Qt top-level window, keep a separate JSON record per stable window key:
 
 ```python
 from dataclasses import asdict

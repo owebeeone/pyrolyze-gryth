@@ -1,4 +1,5 @@
 """Qt menu keyboard, pointer and tab lifetime in a private event loop."""
+from importlib.util import find_spec
 import os
 import subprocess
 import sys
@@ -97,4 +98,82 @@ refresh()
 panel.close()
 assert events == ["attach", "new", "detach", "attach", "detach"]
 host.close()
+"""
+
+
+@pytest.mark.parametrize("backend", ["tk", "appkit"])
+def test_native_panel_actions(backend):
+    if not find_spec("pyrolyze_" + backend) or (
+        backend == "appkit" and sys.platform != "darwin"
+    ):
+        pytest.skip("adapter unavailable")
+    subprocess.run([sys.executable, "-c", PANEL, backend], check=True, timeout=30)
+
+
+PANEL = """
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+import sys
+import pyrolyze
+from pyrolyze.desktop import load_desktop_backend
+from gryth_pyrolyze.appearance import Appearance
+from gryth_pyrolyze.shell import MenuAction, PanelControl
+from gryth_pyrolyze.check_menu import CheckMenu
+
+provider = load_desktop_backend(sys.argv[1])
+tk = sys.argv[1] == "tk"
+if tk:
+    host = provider.tk.Tk()
+    host.withdraw()
+else:
+    A = provider.A
+    A.NSApplication.sharedApplication()
+    host = A.NSView.alloc().initWithFrame_(((0, 0), (260, 240)))
+
+@dataclass(frozen=True)
+class Close(PanelControl):
+    close_action: object = None
+
+@dataclass(frozen=True)
+class Copy(PanelControl):
+    copy_text: str = ""
+
+events = []
+menu = CheckMenu(provider)
+def attach(button):
+    events.append('attach')
+    menu.attach(button)
+def detach(button):
+    events.append('detach')
+    menu.detach(button)
+choice = MenuAction("a", "Alpha", False, lambda: events.append('stale'))
+items = [Close('file', 'button', 'File', on_mount=attach, on_unmount=detach,
+               close_action=lambda: events.append('stale'), menu_actions=(choice,)),
+         Copy('path', 'label', 'Path', copy_text='example')]
+shell = SimpleNamespace(appearance=Appearance(), views={}, revision=0, image_version=0,
+                        backdrop=SimpleNamespace(detach=lambda _: None))
+mount = SimpleNamespace(shell=shell, kind="page", accessible=lambda item: item.label,
+                        items=lambda: items, invoke=lambda item: item.action())
+surface = provider.Surface(host, mount)
+shell.views[id(host)] = surface
+def refresh():
+    shell.revision += 1
+    surface.refresh()
+refresh()
+assert events == ['attach']
+items[0] = replace(items[0], close_action=lambda: events.append('close'),
+                   menu_actions=(replace(choice, action=lambda: events.append('choice')),))
+refresh()
+assert menu.button is surface.controls['file']
+assert 'path' in surface.accessories
+button = surface.accessories['file']
+button.invoke() if tk else button.performClick_(None)
+surface.choose('file', 'a')
+assert events == ['attach', 'close', 'choice']
+items.clear()
+refresh()
+assert not surface.accessories and menu.button is None and events[-1] == 'detach'
+surface.close()
+if tk:
+    host.destroy()
 """

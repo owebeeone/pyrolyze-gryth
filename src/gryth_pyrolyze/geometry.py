@@ -122,3 +122,48 @@ def restore_qt_window(window: Any, saved: WindowPlacement) -> bool:
         if frame == (after.width() - window.width(), after.height() - window.height()):
             break
     return True
+
+
+def _tk_display(window: Any) -> Display:
+    return Display(window.winfo_screen(), Rect(
+        window.winfo_vrootx(), window.winfo_vrooty(),
+        window.winfo_vrootwidth(), window.winfo_vrootheight()))
+
+
+def _appkit_display(screen: Any) -> Display:
+    area = screen.visibleFrame()
+    return Display(str(screen.localizedName()), Rect(
+        round(area.origin.x), round(area.origin.y),
+        round(area.size.width), round(area.size.height)),
+        str(screen.deviceDescription()["NSScreenNumber"]))
+
+
+def capture_window(backend: str, window: Any, size: tuple[int, int]) -> WindowPlacement | None:
+    """The provider has already checked that the window is visible and normal."""
+    if backend == "tk":
+        return WindowPlacement(Rect(window.winfo_x(), window.winfo_y(), *size), _tk_display(window))
+    if backend == "appkit" and window.screen() is not None:
+        origin = window.frame().origin
+        return WindowPlacement(Rect(round(origin.x), round(origin.y), *size),
+                               _appkit_display(window.screen()))
+    if backend == "qt6":
+        return capture_qt_window(window)
+    return None
+
+
+def restore_window(backend: str, window: Any, saved: WindowPlacement, provider: Any) -> bool:
+    """Keep toolkit coordinates in their own frame and clamp to today's displays."""
+    if backend == "qt6":
+        return restore_qt_window(window, saved)
+    if backend == "tk":
+        bounds = saved.resolve([_tk_display(window)], frame=(24, 90))
+        if bounds:
+            window.geometry(f"{bounds.width}x{bounds.height}+{bounds.x}+{bounds.y}")
+            return True
+    if backend == "appkit":
+        displays = [_appkit_display(screen) for screen in provider.window_screens()]
+        bounds = saved.resolve(displays)
+        if bounds:
+            window.setFrame_display_(((bounds.x, bounds.y), (bounds.width, bounds.height)), True)
+            return True
+    return False
