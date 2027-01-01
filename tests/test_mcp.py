@@ -159,6 +159,52 @@ def test_http_and_ui_dispatch(tmp_path):
     asyncio.run(asyncio.wait_for(scenario(), 20))
 
 
+def test_workspace_permissions(tmp_path):
+    pytest.importorskip("mcp")
+    from gryth_pyrolyze import mcp_workspace
+    from gryth_pyrolyze.components import settings_plugin
+
+    async def exercise():
+        desk, _ = notes(tmp_path)
+        try:
+            desk.add(settings_plugin)
+            desk.settings()
+            calls = []
+
+            def actions(tab):
+                yield mcp_workspace.Button("record", "Record", True, lambda: calls.append(tab.id))
+                yield mcp_workspace.Button("disabled", "Disabled", False, lambda: calls.append(None))
+
+            async def dispatch(fn):
+                return fn()
+
+            server = create_server(desk)
+            mcp_workspace.install(server, desk, dispatch, buttons=actions)
+            tools = {t.name for t in await server.list_tools()}
+            assert "capture_window" not in tools
+            assert {"manage_tab", "inspect_workspace", "list_buttons", "press_button"} <= tools
+
+            # Drive the registered handlers synchronously with this test desktop's own queue.
+            press = server._tool_manager.get_tool("press_button").fn
+            manage = server._tool_manager.get_tool("manage_tab").fn
+            tab = desk.workbench.presentation.active
+            with pytest.raises(ValueError, match="unavailable"):
+                await press(tab, "disabled")
+            with pytest.raises(ValueError, match="Unknown"):
+                await press(-1, "record")
+            await press(tab, "record")
+            desk.mode.set(True)
+            with pytest.raises(ValueError, match="read-only"):
+                await press(tab, "record")
+            with pytest.raises(ValueError, match="read-only"):
+                await manage(tab, "detach")
+            assert calls == [tab]
+        finally:
+            await desk.shutdown()
+
+    asyncio.run(exercise())
+
+
 def test_paused_stdio_rejects_queued_changes(tmp_path, monkeypatch):
     pytest.importorskip("mcp")
     from mcp.server.fastmcp import FastMCP

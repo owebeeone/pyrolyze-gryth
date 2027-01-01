@@ -91,3 +91,33 @@ the remaining catalogue. Duplicate installers and tool names are rejected.
   pid, endpoint, start time and metadata. Runtime IDs determine filenames.
   Clean shutdown removes the record and credential. Discovery reaps abandoned
   records only when it acquires their corresponding lock.
+
+## Opt in to workspace tools
+
+An application can register the workspace extension before starting its
+service. Describe the permissions in `MCPConfig.scope`, including any
+application-window contents the client can capture.
+
+```python
+from functools import partial
+from gryth_pyrolyze.mcp_workspace import Button, install as install_workspace
+
+def buttons(tab):
+    if tab.tool_id == "notes.outline":
+        yield Button("refresh", "Refresh", True, refresh_outline)
+
+desk.mcp.register(partial(install_workspace, buttons=buttons, snapshots=True))
+```
+
+Here `refresh_outline` is the application's existing callback. Resolve current
+controls on every call and expose only actions that are safe for this client.
+Omitting `buttons` keeps both button tools unavailable. A `describe(tab)`
+callback can optionally add a JSON-safe application context to each tab.
+
+`inspect_workspace` returns tab IDs, titles, tool IDs, the layout tree, region
+selections and floating home regions. `manage_tab` supports focus, detach,
+dock, move and split. Use a returned revision to guard against layout changes.
+`list_buttons` and `press_button` resolve actions for selected or detached tabs
+on the desktop thread. Read-only mode blocks changes. With `snapshots=True`,
+Qt6 also provides `capture_window` for the main or a specified detached window.
+The extension never captures the operating system desktop.
