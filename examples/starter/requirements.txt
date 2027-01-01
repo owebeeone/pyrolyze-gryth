@@ -1,0 +1,1 @@
+pyrolyze-gryth[qt6]==0.1.5

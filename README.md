@@ -4,6 +4,7 @@ A portable, single-desk plugin host for PyRolyze desktop providers. The current 
 
 ## Documentation
 
+- [Start a new desktop app](https://github.com/owebeeone/pyrolyze-gryth/blob/main/docs/start-a-new-desktop-app.md) — a one-page brief for you or your coding assistant, from PyPI setup to your first working tool.
 - [User guide](https://github.com/owebeeone/pyrolyze-gryth/blob/main/docs/user-guide.md) — arrange panes, float and dock tools, follow selections and change Settings.
 - [Plugin contract and discovery protocol](https://github.com/owebeeone/pyrolyze-gryth/blob/main/docs/plugins.md) — package a factory, approve installed plugins and connect tools.
 - [Application guide](https://github.com/owebeeone/pyrolyze-gryth/blob/main/docs/applications.md) — choose providers, compose a desk and manage its lifetime.
