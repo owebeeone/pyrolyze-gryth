@@ -757,6 +757,13 @@ def exercise(d):
     yield from drag_back(caption, False)
     yield
     assert not host.captions and not d.workbench.presentation.floating
+    if d.backend == "tk" and sys.platform == "darwin":
+        # Closing the floating window can leave macOS without a key window.
+        # Tk's invoke() skips the window activation of a real rail click.
+        window.focus_force()
+        view("menu").focus()
+        yield
+        assert not has_focus(window, plain_tool.control)
     click(f"window-{custom}")
     yield
     assert has_focus(window, plain_tool.control)
