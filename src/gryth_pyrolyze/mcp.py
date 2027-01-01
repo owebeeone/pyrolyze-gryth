@@ -12,6 +12,8 @@ import socket
 from threading import Event, Thread
 from typing import Any
 
+MIN_GLOW = 1.0  # seconds the window shows a connection, however brief
+
 
 @dataclass(frozen=True, kw_only=True)
 class MCPConfig:
@@ -238,11 +240,15 @@ def create_server(desk, *, http=False):
     @asynccontextmanager
     async def session_lifetime(_server):
         session, worker = object(), current_thread()
+        loop = asyncio.get_running_loop()
+        visible_until = loop.time() + MIN_GLOW
         desk.delivery.post(lambda: control._session(worker, session, True))
         try:
             yield {}
         finally:
-            desk.delivery.post(lambda: control._session(worker, session, False))
+            # If the server stops first, stop() or ended() clears the session instead.
+            loop.call_at(visible_until, desk.delivery.post,
+                         lambda: control._session(worker, session, False))
 
     def check(epoch):
         if (not control.enabled or control.closed or desk.stopping or epoch != control.generation

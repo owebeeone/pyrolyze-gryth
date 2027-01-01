@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
+import threading
 from threading import get_ident
 
 import pytest
@@ -203,6 +204,33 @@ def test_workspace_permissions(tmp_path):
             await desk.shutdown()
 
     asyncio.run(exercise())
+
+
+def test_brief_connection_stays_visible(tmp_path):
+    pytest.importorskip("mcp")
+
+    async def scenario():
+        desk, _ = notes(tmp_path)
+        control = desk.mcp
+        server = create_server(desk)
+        control.worker = threading.current_thread()
+        control._stop = threading.Event()
+        loop = asyncio.get_running_loop()
+        try:
+            started = loop.time()
+            async with server.settings.lifespan(server):
+                pass
+            desk.delivery.drain()
+            assert control.sessions
+            while control.sessions:
+                await asyncio.sleep(.02)
+                desk.delivery.drain()
+            assert .9 <= loop.time() - started < 3
+        finally:
+            control.worker = None
+            await desk.shutdown()
+
+    asyncio.run(asyncio.wait_for(scenario(), 10))
 
 
 def test_paused_stdio_rejects_queued_changes(tmp_path, monkeypatch):
